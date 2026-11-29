@@ -384,9 +384,11 @@ def case_labels(slip_id: int, request: Request, db: Session = Depends(get_db),
     labels = []
     for invs in groups.values():
         n = sum((line_by_inv[i.id].cases if i.id in line_by_inv else i.boxes or 0) for i in invs)
+        plain = any(cs.is_plain(db, i) for i in invs)
         for k in range(1, n + 1):
             labels.append({"k": k, "n": n, "customer": invs[0].customer, "location": invs[0].location,
-                           "invoices": ", ".join(i.invoice_no for i in invs), "lr": invs[0].lr_no})
+                           "invoices": ", ".join(i.invoice_no for i in invs), "lr": invs[0].lr_no,
+                           "plain": plain})
     return templates.TemplateResponse(request, "gatepass/labels.html", {
         "request": request, "slip": slip, "labels": labels[:2000], "carrier": carrier,
         "org": cfg.get(db, "org.name"), "sheet": request.query_params.get("sheet") == "a4"})

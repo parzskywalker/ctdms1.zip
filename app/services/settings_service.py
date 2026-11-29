@@ -28,6 +28,10 @@ DEFAULTS: dict[str, tuple[str, str, str, str, str | None]] = {
                              "area is confirmed on its screen", "ACCEPT,EXCEPTION"),
     "labels.width_mm": ("100", "int", "Case labels", "Case label width in millimetres (your label roll)", None),
     "labels.height_mm": ("100", "int", "Case labels", "Case label height in millimetres (your label roll)", None),
+    "labels.plain_rules": ("", "str", "Case labels",
+                           "Always Plain labels (no Tulsyan name and logo) for: company code and how the invoice number "
+                           "starts, e.g. TORRENT:Q. Several: separate with commas. Empty = none. Staff can still switch "
+                           "any invoice on Labels to Print", None),
     "gatepass.cash_paid_default": ("true", "bool", "Dispatch controls",
                                    "Local autos and CASH transporters are marked paid in full when the gatepass is made", None),
     "inbox.enabled": ("true", "bool", "Import",

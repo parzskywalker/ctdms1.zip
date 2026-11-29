@@ -37,7 +37,7 @@
 {% for l in labels %}
   <div class="label{{ ' trn-wm-bg' if wm }}">
     {% if wm %}<div class="trn-wm">TRAINING - NOT VALID</div>{% endif %}
-    <div class="top"><span>{{ org }}</span><span>{{ slip.dispatch_date.strftime('%d-%m-%Y') if slip.dispatch_date else '' }}</span></div>
+    <div class="top"><span>{{ '' if l.plain else org }}</span><span>{{ slip.dispatch_date.strftime('%d-%m-%Y') if slip.dispatch_date else '' }}</span></div>
     <div class="cust">{{ l.customer.name }}</div>
     <div class="area">{{ l.location.name }}</div>
     <div class="meta">Inv {{ l.invoices }} · {{ carrier }}{% if l.lr %} · LR {{ l.lr }}{% endif %}</div>

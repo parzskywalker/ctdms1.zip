@@ -25,6 +25,46 @@ TRAINING_BASE = 900_000_000
 LIVE_LIMIT = TRAINING_BASE - 1
 
 
+PLAIN = "PLAIN_LABELS"  # v1.9: audit module for Plain labels (no Tulsyan name and logo) - kept apart only there
+
+
+def _plain_rule(db: Session, inv: Invoice) -> bool:
+    """Settings › Case labels › labels.plain_rules: 'COMPANY:PREFIX, ...' (company code + how the number starts)."""
+    from app.services import settings_service as cfg
+    no, code = (inv.invoice_no or "").upper(), (inv.company.code if inv.company else "").upper()
+    for part in (cfg.get(db, "labels.plain_rules") or "").split(","):
+        co, _, prefix = part.strip().upper().partition(":")
+        if co and prefix and co == code and no.startswith(prefix):
+            return True
+    return False
+
+
+def is_plain(db: Session, inv: Invoice) -> bool:
+    """Plain labels for this invoice: the choice made on Labels to Print, else the Settings rule."""
+    return inv.plain_labels if inv.plain_labels is not None else _plain_rule(db, inv)
+
+
+def set_plain(db: Session, user: User, inv: Invoice, plain: bool) -> None:
+    """Switch an invoice between Tulsyan and Plain labels (until it is dispatched)."""
+    from app.models import InvoiceStatus
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to print case labels")
+    if inv.status in (InvoiceStatus.DISPATCHED, InvoiceStatus.CANCELLED):
+        raise BusinessError(f"Invoice {inv.invoice_no} is {inv.status.lower()} - its labels can no longer change")
+    old = is_plain(db, inv)
+    inv.plain_labels = plain
+    if old != plain:
+        audit.log(db, user, "PLAIN_LABELS_ON" if plain else "PLAIN_LABELS_OFF", PLAIN, record_type="Invoice",
+                  record_id=inv.id, ref=inv.invoice_no, field="LABELS", old="Plain" if old else "Tulsyan",
+                  new="Plain" if plain else "Tulsyan")
+
+
+def _audit_plain_print(db: Session, user: User, invs: list[Invoice], action: str, **kw) -> None:
+    plain = [i.invoice_no for i in invs if is_plain(db, i)]
+    if plain:
+        audit.log(db, user, action, PLAIN, ref=", ".join(plain)[:200], details={"invoices": plain}, **kw)
+
+
 def check_digit(body: str) -> str:
     """Luhn (mod 10) check digit of a digit string."""
     total, double = 0, True
@@ -163,6 +203,9 @@ def record_invoice_print(db: Session, user: User, inv: Invoice, *, result: str, 
     audit.log(db, user, "LABELS_REPRINTED" if reprint else ("LABELS_PRINTED" if result == "PRINTED" else "LABELS_FAILED"),
               MODULE, record_type="Invoice", record_id=inv.id, ref=inv.invoice_no, reason=reason,
               details={"batch": batch, "cases": len(cases), "result": result})
+    if result == "PRINTED":
+        _audit_plain_print(db, user, [inv], "PLAIN_LABELS_REPRINTED" if reprint else "PLAIN_LABELS_PRINTED",
+                           record_type="Invoice", record_id=inv.id)
     db.flush()
     return batch
 
@@ -322,6 +365,10 @@ def record_print(db: Session, user: User, slip: DispatchSlip, case_ids: list[int
     audit.log(db, user, "LABELS_REPRINTED" if reprint else ("LABELS_PRINTED" if result == "PRINTED" else "LABELS_FAILED"),
               MODULE, record_type="DispatchSlip", record_id=slip.id, ref=slip.dispatch_no, reason=reason,
               details={"batch": batch, "cases": len(cases), "result": result})
+    if result == "PRINTED":
+        _audit_plain_print(db, user, list({c.invoice_id: c.invoice for c in cases}.values()),
+                           "PLAIN_LABELS_REPRINTED" if reprint else "PLAIN_LABELS_PRINTED",
+                           record_type="DispatchSlip", record_id=slip.id)
     db.flush()
     return batch
 
@@ -329,12 +376,14 @@ def record_print(db: Session, user: User, slip: DispatchSlip, case_ids: list[int
 def label_rows(db: Session, slip: DispatchSlip, cases: list[DispatchCase]) -> list[dict]:
     """Everything printed on one label, from the stored case + gatepass line (never recomputed)."""
     inv_cache: dict[int, Invoice] = {}
+    plain: dict[int, bool] = {}
     rows = []
     for c in cases:
         inv = inv_cache.get(c.invoice_id) or db.get(Invoice, c.invoice_id)
         inv_cache[c.invoice_id] = inv
         rows.append({"case": c, "invoice": inv, "customer": inv.customer, "location": inv.location,
-                     "company": inv.company, "company_codes": inv.company_codes})
+                     "company": inv.company, "company_codes": inv.company_codes,
+                     "plain": plain[inv.id] if inv.id in plain else plain.setdefault(inv.id, is_plain(db, inv))})
     return rows
 
 

@@ -63,10 +63,42 @@ def labels_desk(request: Request, db: Session = Depends(get_db), user: User = De
     state = _carton_state(db, [i.id for i in invs])
     todo = [i for i in invs if i.id not in state or state[i.id]["pending"]]
     done = sorted((i for i in invs if i.id in state and not state[i.id]["pending"]), key=lambda i: -i.id)
+    # v1.9: labels can be reprinted until the goods leave - invoices on a gate pass that has not gone out yet
+    on_gp = []
+    for inv in db.scalars(apply_invoice_scope(select(Invoice), user).where(
+            Invoice.status.in_([InvoiceStatus.SLIP_GENERATED, InvoiceStatus.SLIP_PRINTED]),
+            Invoice.dispatch_slip_id.is_not(None)).order_by(Invoice.id.desc()).limit(300)):
+        slip = inv.dispatch_slip
+        if slip is None or slip.is_void or slip.gate_out_at:
+            continue
+        pos = [k for k, c in enumerate(cs.cases_of(db, slip), 1) if c.invoice_id == inv.id]
+        if pos:
+            on_gp.append({"inv": inv, "slip": slip, "lo": pos[0], "hi": pos[-1], "n": len(pos)})
+    plain = {i.id: cs.is_plain(db, i) for i in invs + [r["inv"] for r in on_gp]}
     return render(request, "v18/labels_desk.html", {
-        "title": "Labels to Print", "rows": todo, "done": done, "state": state,
+        "title": "Labels to Print", "rows": todo, "done": done, "state": state, "on_gp": on_gp, "plain": plain,
         "can_exception": user.can("exception.approve"), "can_reprint": user.can("case.reprint"),
         "n_all": sum(1 for i in todo if i.id in state or (i.boxes or 0) > 0)})
+
+
+@router.post("/labels-desk/plain")
+def labels_plain(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                 user: User = Depends(require("case.print"))):
+    """v1.9: Tulsyan / Plain labels for one invoice (switch) or for the ticked ones (make Plain)."""
+    want = {"1": True, "0": False}.get(form.get("plain") or "")
+    ids = {safe_int(x) for x in form.getlist("ids")} | {safe_int(form.get("id"))}
+    ids -= {None, 0}
+    if not ids:
+        flash(request, "Tick the invoices first (Space on a row).", "warn")
+        return redirect("/labels-desk")
+    names = []
+    for iid in ids:
+        inv = _inv(db, user, iid)
+        cs.set_plain(db, user, inv, (not cs.is_plain(db, inv)) if want is None else want)
+        names.append(f"{inv.invoice_no}: {'Plain' if inv.plain_labels else 'Tulsyan'}")
+    db.commit()
+    flash(request, "Labels set - " + "; ".join(sorted(names)[:10]), "success")
+    return redirect("/labels-desk")
 
 
 @router.post("/labels-desk/print-all")

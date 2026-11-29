@@ -148,6 +148,7 @@ class Invoice(Base, TimestampMixin):
     pod_note: Mapped[str | None] = mapped_column(Text)
     pod_file: Mapped[str | None] = mapped_column(String(255))
     pod_source: Mapped[str | None] = mapped_column(String(10))  # STAFF / CUSTOMER
+    plain_labels: Mapped[bool | None] = mapped_column(Boolean)  # v1.9: None = Settings rule, True/False = chosen
     pod_at: Mapped[datetime | None] = mapped_column(DateTime)
     pod_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
