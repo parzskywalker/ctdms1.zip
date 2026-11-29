@@ -1,0 +1,16 @@
+{# Change garage: p = the Pawati, garages = transporters, need_reason = trip left more than 24 hours ago, back = return path #}
+<details class="small" style="display:inline-block"><summary class="btn btn-sm">Change garage</summary>
+  <form method="post" action="/pawati/{{ p.id }}/change-garage" class="card" style="margin-top:4px;min-width:300px">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
+    <div class="small muted">Pawati {{ p.pawati_no }}: now {{ p.transporter.name }}. Same Pawati number; the invoices, freight and LR Pending follow the new garage.</div>
+    <label>New garage</label>
+    <select name="transporter_id" required><option value="">Choose...</option>{% for t in garages if t.is_active and t.id != p.receiving_transporter_id %}<option value="{{ t.id }}">{{ t.name }}{% if t.city %} - {{ t.city }}{% endif %}</option>{% endfor %}</select>
+    <label>Rate</label>
+    <label class="small"><input type="radio" name="rate_choice" value="NEW" checked> New garage's rate</label>
+    <label class="small"><input type="radio" name="rate_choice" value="KEEP"> Keep the old rate</label>
+    <label class="small">Rate per carton, only if the new garage has none <input type="number" name="rate" min="0" step="0.01" style="width:90px"></label>
+    <label>Reason{% if need_reason %} <span class="req">*</span>{% else %} <span class="muted">(needed only after 24 hours)</span>{% endif %}</label>
+    <input type="text" name="reason" minlength="5" {% if need_reason %}required{% endif %} placeholder="e.g. Garage closed, auto went to the other garage">
+    <button class="btn btn-sm btn-primary" type="submit" data-confirm="Change the garage of Pawati {{ p.pawati_no }}?">Change garage</button>
+  </form>
+</details>

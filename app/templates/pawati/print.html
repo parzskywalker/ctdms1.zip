@@ -47,7 +47,7 @@
     <div class="no"><span>No. {{ p.pawati_no }}</span><span>Date: {{ s.date }}</span></div><div style="height:9mm">{{ ("PW%d" % p.id)|barcode_svg }}</div><div style="font:8pt monospace;text-align:center">PW{{ p.id }}</div>
     {% if p.print_count > 1 %}<div class="dup">DUPLICATE · reprint #{{ p.print_count - 1 }}</div>{% endif %}
     <table>
-      <tr><td class="k">Garage</td><td class="big">{{ s.garage }}{% if s.garage_city %}, {{ s.garage_city }}{% endif %}</td></tr>
+      <tr><td class="k">Garage</td><td class="big">{{ s.garage }}{% if s.garage_city %}, {{ s.garage_city }}{% endif %}{% if s.changed_from %}<div style="font-size:9px;font-weight:normal">changed from {{ s.changed_from.garage }}</div>{% endif %}</td></tr>
       <tr><td class="k">To</td><td class="big">{{ s.to }}{% if s.to_place %} <span style="font-weight:400">· {{ s.to_place }}</span>{% endif %}</td></tr>
       <tr><td class="k">Cartons</td><td class="big">{{ p.cartons }}</td></tr>
       <tr><td class="k">Bill No.</td><td>{{ p.bill_nos }}</td></tr>

@@ -2,6 +2,7 @@
 
 ## 1.9.0 (in progress)
 - Step 1: Plain labels (no Tulsyan name and logo) per invoice on Labels to Print (button or P, tick + Make ticked Plain) and an optional Settings rule (company code + invoice number start, empty by default); kept apart only in the audit log (module "Plain labels"). Labels can be reprinted until the goods leave (invoices on a gate pass not yet out, same codes, no questions). Garage Pawati: no company line, no signature boxes, 8 mm tear gap with a dashed line between the 4 slips; the firm line can no longer be squeezed out.
+- Step 4: Change garage within 24 h, Correct invoice. Depot Manager (or Administrator) can change the garage of a Garage Pawati (same number, rate = new garage's or the old one, reason only after 24 h from gate-out; refused once an LR is entered or the bill is approved) and correct an invoice number / customer / date with a reason (Administrator only after dispatch); gate pass and Pawati snapshots are refreshed and Reprint links offered. No migration.
 
 ## v1.8.0 (pilot release, branch `claude/v1.8-load-planning`) — labels first, phone gate check, cloud server
 

@@ -839,7 +839,9 @@ def gate_scan_out(db: Session, user: User, slip: DispatchSlip) -> int:
     if not problems and not any(i.status != S.DISPATCHED for i in invs):
         problems = [f"Gatepass {slip.dispatch_no} has no invoice left to send"]
     if (not slip.signature_photo and cfg.get(db, "dispatch.signature_photo_required")
-            and db.scalar(select(DispatchException.id).where(DispatchException.slip_id == slip.id).limit(1))):
+            and db.scalar(select(DispatchException.id).where(  # v1.9: a garage change / invoice fix is a record fix
+                DispatchException.slip_id == slip.id,
+                DispatchException.kind.not_in(("GARAGE_CHANGE", "INVOICE_FIX"))).limit(1))):
         problems.append(f"Gatepass {slip.dispatch_no} has exceptions: photograph the gatepass signed by the Depot "
                         "Manager first")
     if problems:
