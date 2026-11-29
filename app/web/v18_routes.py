@@ -206,6 +206,8 @@ def ready_to_load(request: Request, db: Session = Depends(get_db), user: User = 
     from app.web.load_plan_routes import open_plan_invoice_ids
     held = open_plan_invoice_ids(db)  # already in a saved vehicle plan: made from Planned Loads
     invs = [i for i in _open_invoices(db, user) if i.id not in held]
+    loading = cs.open_loading_of(db, [i.id for i in invs])  # v1.9: being loaded - the gate pass comes from Loading
+    invs = [i for i in invs if i.id not in loading]
     state = _carton_state(db, [i.id for i in invs])
     ready = [i for i in invs if i.id in state and not state[i.id]["pending"]]
     groups: OrderedDict = OrderedDict()

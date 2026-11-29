@@ -14,11 +14,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import (
-    CFA, DispatchAllocation, DispatchSlip, GaragePawati, GaragePawatiLine, Invoice, PawatiPrintLog, PawatiStatus, Sequence,
+    CFA, CaseScan, DispatchAllocation, DispatchSlip, GaragePawati, GaragePawatiLine, Invoice, PawatiPrintLog, PawatiStatus, Sequence,
     User, utcnow,
 )
 from app.models.invoice import DispatchMode, PickupMode
 from app.services import audit
+from app.services import case_service as cs
 from app.services import settings_service as cfg
 from app.services.errors import BusinessError
 from app.services.utils import local_now, money, next_sequence
@@ -96,9 +97,26 @@ def gate_clear(db: Session, slip: DispatchSlip) -> list[str]:
     if not applies(slip):
         return []
     open_ = [p for p in active(db, slip) if p.print_count == 0]
-    if not open_:
-        return []
-    return [f"Garage Pawati not printed: {', '.join(str(p.pawati_no) for p in open_)} - print them before the auto leaves"]
+    if open_:
+        return [f"Garage Pawati not printed: {', '.join(str(p.pawati_no) for p in open_)} - print them before the auto leaves"]
+    # v1.9: the guard scans every Pawati (phone: PW<id>). Guided Training lessons do not teach this step yet.
+    if cfg.get(db, "gate.pawati_scan_required") and not cs._training():
+        seen = {c for (c,) in db.execute(select(CaseScan.scanned_code).where(CaseScan.slip_id == slip.id,
+                                                                              CaseScan.result == "PAWATI_OK"))}
+        todo = [p for p in active(db, slip) if f"PW{p.id}" not in seen]
+        if todo:
+            return [f"Garage Pawati not scanned at the gate: {', '.join(str(p.pawati_no) for p in todo)} - scan each "
+                    "Pawati before the gatepass"]
+    return []
+
+
+def gate_scan(db: Session, user: User, slip: DispatchSlip, code: str, station: str | None = None) -> bool:
+    """The guard scans a Garage Pawati (barcode PW<id>) of this gatepass; always recorded."""
+    code = (code or "").strip().upper()
+    ok = any(f"PW{p.id}" == code for p in active(db, slip))
+    db.add(CaseScan(slip_id=slip.id, scanned_code=code[:60], result="PAWATI_OK" if ok else "PAWATI_WRONG",
+                    scanned_by_id=user.id, station=station))
+    return ok
 
 
 def cancel_for_slip(db: Session, user: User | None, slip: DispatchSlip, reason: str) -> int:

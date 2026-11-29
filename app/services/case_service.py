@@ -144,6 +144,28 @@ def label_first_cartons(db: Session, invoice_id: int) -> list[DispatchCase]:
         DispatchCase.status != CaseStatus.VOID).order_by(DispatchCase.seq_in_invoice)))
 
 
+def cartons_to_ship(db: Session, invoice_id: int) -> list[DispatchCase]:
+    """The cartons that go on the gatepass: those scanned onto a loading (v1.9 - a short load leaves the rest waiting),
+    else every labelled carton."""
+    cartons = label_first_cartons(db, invoice_id)
+    return [c for c in cartons if c.loading_id] or cartons
+
+
+def open_loading_of(db: Session, invoice_ids: list[int]) -> dict[int, str]:
+    """invoice id -> 'L-0003 MH40AB1234' for invoices with cartons scanned onto a loading that is still OPEN."""
+    from app.models import Loading
+    db.flush()
+    out: dict[int, str] = {}
+    if not invoice_ids:
+        return out
+    for inv_id, lid, veh in db.execute(select(DispatchCase.invoice_id, Loading.id, Loading.vehicle_no).join(
+            Loading, Loading.id == DispatchCase.loading_id).where(
+            DispatchCase.invoice_id.in_(invoice_ids), DispatchCase.slip_id.is_(None), Loading.status == Loading.OPEN,
+            DispatchCase.status != CaseStatus.VOID).distinct()):
+        out[inv_id] = f"L-{lid:04d} {veh}"
+    return out
+
+
 def label_invoice(db: Session, user: User, inv: Invoice, count: int, reason: str | None = None) -> list[DispatchCase]:
     """Create the cartons of one invoice at the label desk (before any vehicle is planned). A count different from the
     invoice is an exception: only the Depot Manager (`exception.approve`) may confirm it, with a reason."""
@@ -223,7 +245,7 @@ def bind_or_generate(db: Session, user: User, slip: DispatchSlip) -> int:
     per_cons: dict[int, int] = {}
     unlabelled, bound = [], 0
     for ln in slip.lines:
-        cartons = label_first_cartons(db, ln.invoice_id)
+        cartons = cartons_to_ship(db, ln.invoice_id)   # v1.9: scanned onto a loading - only these travel (short load)
         if not cartons:
             unlabelled.append(ln)
             continue
@@ -260,6 +282,7 @@ def release_for_slip(db: Session, slip: DispatchSlip) -> int:
         per_inv[c.invoice_id] = per_inv.get(c.invoice_id, 0) + 1
     for c in freed:
         c.slip_id = c.line_id = c.allocation_id = None
+        c.loading_id = None  # v1.9: the loading it was scanned onto is over; scan it onto a new one
         c.seq_in_consignment, c.consignment_total = c.seq_in_invoice, per_inv[c.invoice_id]
         if c.status in (CaseStatus.SCANNED, CaseStatus.MISSING):
             c.status = CaseStatus.LABELLED

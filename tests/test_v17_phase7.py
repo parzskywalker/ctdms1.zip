@@ -70,6 +70,10 @@ def test_whole_workflow_with_case_control_pawati_and_lr_book(db, world):  # noqa
     blocked = _gate_out(db, sid)
     assert not blocked["ok"] and "Garage Pawati not printed" in blocked["message"]
     admin.post("/pawati/print", data={"ids": [str(p.id) for p in ps]})
+    unscanned = _gate_out(db, sid)                                          # v1.9: printing is not enough - the guard scans them
+    assert not unscanned["ok"] and "Pawati not scanned" in unscanned["message"]
+    for p in ps:
+        assert _scan(guard, f"PW{p.id}", sid)["ok"]
     assert _gate_out(db, sid)["gone_out"]
     db.expire_all()
     slip = db.get(DispatchSlip, sid)

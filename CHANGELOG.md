@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0 (in progress)
+
+- Step 2: Loading. New **Loading** screen (Dispatch desk, above Ready to Load): type the vehicle number, then scan every carton as it goes onto the vehicle (green/red result, beep, x of y per invoice, **Remove mode** F6, **Take off** per invoice, **Make gate pass** F8 for the Depot Manager, cancel loading). A partial invoice blocks the gate pass until the carton is scanned, the invoice is taken off, or the Depot Manager lets it go short (reason, logged as a Dispatch Exception). Cartons taken off wait in **Waiting to load** by area, with a banner when the open vehicle has an invoice for the same area. The gate pass is made by the existing builder (vehicle number filled in) and keeps the cartons SCANNED, so the guard scans only the gate pass and the Garage Pawatis. The garage in the builder is pre-filled with the transporter last used for that delivery location. **Garage Pawati scan is now compulsory** before DISPATCHED (setting `gate.pawati_scan_required`, default on). Migration 0024.
+
 ## v1.8.0 (pilot release, branch `claude/v1.8-load-planning`) — labels first, phone gate check, cloud server
 
 **v1.8.10 — Labels to Print in two parts, Print all, 100 x 100 mm stickers, Pawati clean-up (owner, 26 Nov).** Labels to Print now has **1 · Labels left to print** with a **Print all** button (F8: every invoice at its own carton count, one print run, one Y to confirm) and **2 · Labels already printed** (not on a gate pass yet) with a **Reprint** button. A case-label reprint no longer asks for a reason (still needs the reprint permission and is logged and audited). Case labels are laid out for **100 x 100 mm** stickers (bigger text, barcode across the label); the label height setting moves from the old 50 mm default to 100 mm (migration 0022). Garage Pawati: the Tulsyan logo sits above the name instead of over it, the invoice amount is no longer printed, and the freight shows its working (cartons x rate = freight).

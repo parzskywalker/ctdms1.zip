@@ -1,0 +1,349 @@
+"""v1.9 step 2 - Loading: cartons are scanned INTO A VEHICLE while it is loaded; the scanned invoices become one gatepass.
+
+* `start` opens a Loading for a vehicle; `scan` puts one labelled carton on it (status SCANNED, CaseScan station "loading").
+* An invoice is complete when every live label-first carton of it is on the loading. A partial invoice blocks the
+  gatepass until the carton is scanned, the invoice is taken off, or the Depot Manager lets it go short (reason).
+* Cartons taken off (or left behind) keep `left_loading_id` and wait to be loaded again ("waiting to load").
+* The gatepass is made by the EXISTING builder (gatepass_routes) - `link_slip` ties the loading to it afterwards; binding
+  keeps the cartons SCANNED, so the guard scans only the gatepass and the Garage Pawatis.
+"""
+from __future__ import annotations
+
+from collections import OrderedDict
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models import (
+    CaseScan, CaseStatus, DispatchAllocation, DispatchCase, DispatchException, DispatchSlip, DispatchSlipLine, Invoice,
+    InvoiceStatus, Loading, User, utcnow,
+)
+from app.services import audit
+from app.services import case_service as cs
+from app.services.errors import BusinessError
+from app.services.scope import apply_invoice_scope, can_see_invoice, visible_cfas
+
+MODULE = "LOADING"
+STATION = "loading"
+SHORT_KIND = "LOAD_SHORT"
+
+
+# ----------------------------------------------------------------------------- lookups
+def get(db: Session, user: User, loading_id: int) -> Loading:
+    lo = db.get(Loading, loading_id)
+    if lo is None or lo.cfa_id not in {c.id for c in visible_cfas(db, user, active_only=False)}:
+        raise BusinessError("Loading not found")
+    return lo
+
+
+def open_loadings(db: Session, user: User) -> list[Loading]:
+    ids = [c.id for c in visible_cfas(db, user, active_only=False)]
+    return list(db.scalars(select(Loading).where(Loading.cfa_id.in_(ids), Loading.status == Loading.OPEN)
+                           .order_by(Loading.id.desc())))
+
+
+def _on(db: Session, lo: Loading) -> list[DispatchCase]:
+    db.flush()  # the session does not autoflush
+    return list(db.scalars(select(DispatchCase).where(DispatchCase.loading_id == lo.id,
+                                                      DispatchCase.status != CaseStatus.VOID)
+                           .order_by(DispatchCase.invoice_id, DispatchCase.seq_in_invoice)))
+
+
+def _require_open(lo: Loading) -> None:
+    if lo.status != Loading.OPEN:
+        raise BusinessError(f"Loading {lo.number} is {lo.status.lower()} - open a new one")
+
+
+def summary(db: Session, lo: Loading) -> list[dict]:
+    """Per invoice on the loading: {invoice, scanned, total, complete, short}."""
+    per: "OrderedDict[int, dict]" = OrderedDict()
+    for c in _on(db, lo):
+        if c.invoice_id not in per:
+            total = len(cs.label_first_cartons(db, c.invoice_id))
+            per[c.invoice_id] = {"invoice": c.invoice, "scanned": 0, "total": total}
+        per[c.invoice_id]["scanned"] += 1
+    shorts = set(lo.short_ids or [])
+    for r in per.values():
+        r["short"] = r["invoice"].id in shorts and r["scanned"] < r["total"]
+        r["complete"] = r["scanned"] >= r["total"] or r["short"]
+    return list(per.values())
+
+
+# ----------------------------------------------------------------------------- start / scan / remove
+def start(db: Session, user: User, vehicle_no: str, cfa_id: int | None = None) -> Loading:
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to load vehicles")
+    veh = " ".join((vehicle_no or "").upper().split())
+    if len(veh) < 4:
+        raise BusinessError("Type the vehicle number (for example MH40AB1234)")
+    if len(veh) > 20:
+        raise BusinessError("Vehicle number is too long")
+    cfas = visible_cfas(db, user)
+    cfa = next((c for c in cfas if c.id == cfa_id), None) if cfa_id else (cfas[0] if len(cfas) == 1 else None)
+    if cfa is None:
+        raise BusinessError("Choose the depot for this loading" if len(cfas) > 1 else "No depot is available")
+    lo = Loading(cfa_id=cfa.id, vehicle_no=veh, status=Loading.OPEN, short_ids=[], created_by_id=user.id)
+    db.add(lo)
+    db.flush()
+    audit.log(db, user, "LOADING_STARTED", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number,
+              details={"vehicle": veh})
+    return lo
+
+
+def _record(db: Session, user: User, code: str, case: DispatchCase | None, result: str) -> None:
+    db.add(CaseScan(slip_id=None, case_id=case.id if case else None, scanned_code=(code or "")[:60], result=result,
+                    scanned_by_id=user.id, station=STATION))
+    db.flush()
+
+
+def _refuse(db, user, code, case, result, message) -> dict:
+    _record(db, user, code, case, result)
+    return {"ok": False, "result": result, "message": message, "case": case}
+
+
+def _find(db: Session, user: User, raw: str):
+    """-> (case, refusal result, message)"""
+    if not cs.is_valid(raw):
+        return None, "INVALID", "Not a CTDMS carton code (misread? scan again)"
+    if cs.is_training(raw) and not cs._training():
+        return None, "TRAINING", "TRAINING label - not valid for real goods"
+    case = cs.find_case(db, raw)
+    if case is None or not can_see_invoice(user, case.invoice):
+        return None, "UNKNOWN", "Unknown carton code - do not load"
+    return case, None, ""
+
+
+def scan(db: Session, user: User, lo: Loading, code: str) -> dict:
+    """One carton scanned onto the loading. Always recorded; returns {ok, result, message, case}."""
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to load vehicles")
+    _require_open(lo)
+    raw = (code or "").strip()
+    case, res, msg = _find(db, user, raw)
+    if case is None:
+        return _refuse(db, user, raw, None, res, msg)
+    inv = case.invoice
+    tag = f"{inv.invoice_no} carton {case.seq_in_invoice}"
+    if case.status == CaseStatus.VOID:
+        return _refuse(db, user, raw, case, "VOID", f"VOID label - this carton was cancelled ({tag})")
+    if not case.label_first:
+        return _refuse(db, user, raw, case, "NOT_LABEL_FIRST", f"{tag} was not made at Labels to Print")
+    if case.status == CaseStatus.LABEL_PENDING:
+        return _refuse(db, user, raw, case, "NOT_PRINTED", f"{tag}: label not printed - print it first")
+    if case.status == CaseStatus.DISPATCHED:
+        return _refuse(db, user, raw, case, "ALREADY_OUT", f"{tag} has already gone out")
+    if case.slip_id is not None:
+        slip = db.get(DispatchSlip, case.slip_id)
+        return _refuse(db, user, raw, case, "ON_GATEPASS", f"{tag} is already on gate pass {slip.dispatch_no}")
+    if case.loading_id == lo.id:
+        return _refuse(db, user, raw, case, "DUPLICATE", f"Already scanned - {tag} is on {lo.number}")
+    if case.loading_id is not None:
+        other = db.get(Loading, case.loading_id)
+        if other is not None and other.status == Loading.OPEN:
+            return _refuse(db, user, raw, case, "OTHER_LOADING",
+                           f"{tag} belongs to {other.number} - {other.vehicle_no}")
+    if inv.cfa_id != lo.cfa_id:
+        return _refuse(db, user, raw, case, "OTHER_DEPOT", f"{tag} belongs to another depot")
+    if inv.status not in InvoiceStatus.PRE_SLIP:
+        return _refuse(db, user, raw, case, "ON_GATEPASS",
+                       f"Invoice {inv.invoice_no} is already on a gate pass ({inv.status_label}) - this carton cannot be loaded again")
+    case.loading_id, case.loaded_at = lo.id, utcnow()
+    case.status = CaseStatus.SCANNED
+    _record(db, user, raw, case, "OK")
+    row = next(r for r in summary(db, lo) if r["invoice"].id == inv.id)
+    return {"ok": True, "result": "OK", "case": case,
+            "message": f"{inv.invoice_no}: carton {case.seq_in_invoice} of {row['total']} loaded on {lo.number} "
+                       f"({row['scanned']}/{row['total']})"}
+
+
+def _take_back(case: DispatchCase, lo: Loading) -> None:
+    case.loading_id, case.left_loading_id = None, lo.id
+    if case.status == CaseStatus.SCANNED:
+        case.status = CaseStatus.LABELLED
+
+
+def remove(db: Session, user: User, lo: Loading, code: str) -> dict:
+    """Remove mode: a scanned carton comes off the loading and waits to be loaded again."""
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to load vehicles")
+    _require_open(lo)
+    raw = (code or "").strip()
+    case, res, msg = _find(db, user, raw)
+    if case is None:
+        return _refuse(db, user, raw, None, res, msg)
+    if case.loading_id != lo.id or case.slip_id is not None:
+        return _refuse(db, user, raw, case, "NOT_ON_LOADING",
+                       f"{case.invoice.invoice_no} carton {case.seq_in_invoice} is not on {lo.number}")
+    _take_back(case, lo)
+    _record(db, user, raw, case, "REMOVED")
+    audit.log(db, user, "LOADING_CARTON_REMOVED", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number,
+              field="CARTON", old=case.case_code, details={"invoice": case.invoice.invoice_no})
+    return {"ok": True, "result": "REMOVED", "case": case,
+            "message": f"{case.invoice.invoice_no} carton {case.seq_in_invoice} taken off {lo.number} - waiting to load"}
+
+
+def take_off(db: Session, user: User, lo: Loading, invoice_id: int) -> int:
+    """The whole invoice comes off the loading (all its cartons wait to be loaded again)."""
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to load vehicles")
+    _require_open(lo)
+    cartons = [c for c in _on(db, lo) if c.invoice_id == invoice_id]
+    if not cartons:
+        raise BusinessError("That invoice is not on this loading")
+    for c in cartons:
+        _take_back(c, lo)
+    lo.short_ids = [i for i in (lo.short_ids or []) if i != invoice_id]
+    audit.log(db, user, "LOADING_INVOICE_TAKEN_OFF", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number,
+              details={"invoice": cartons[0].invoice.invoice_no, "cartons": len(cartons)})
+    return len(cartons)
+
+
+def cancel(db: Session, user: User, lo: Loading, reason: str | None = None) -> int:
+    if not user.can("load.plan"):
+        raise BusinessError("Only the Depot Manager can cancel a loading")
+    _require_open(lo)
+    cartons = _on(db, lo)
+    for c in cartons:
+        _take_back(c, lo)
+    lo.status = Loading.CANCELLED
+    audit.log(db, user, "LOADING_CANCELLED", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number,
+              reason=reason, details={"cartons": len(cartons)})
+    return len(cartons)
+
+
+# ----------------------------------------------------------------------------- short load (Depot Manager)
+def let_go_short(db: Session, user: User, lo: Loading, invoice_id: int, reason: str) -> None:
+    if not user.can("load.plan") or not user.can("exception.approve"):
+        raise BusinessError("Only the Depot Manager can let an invoice go short")
+    _require_open(lo)
+    if len((reason or "").strip()) < 5:
+        raise BusinessError("Give the reason (at least 5 characters) - it is written to the audit log")
+    row = next((r for r in summary(db, lo) if r["invoice"].id == invoice_id), None)
+    if row is None:
+        raise BusinessError("That invoice is not on this loading")
+    if row["scanned"] >= row["total"]:
+        raise BusinessError("Every carton of this invoice is loaded - nothing is short")
+    inv = row["invoice"]
+    db.add(DispatchException(kind=SHORT_KIND, invoice_id=inv.id, user_id=user.id,
+                             reason=f"{row['scanned']} of {row['total']} cartons loaded on {lo.number}: {reason.strip()}"))
+    lo.short_ids = list(lo.short_ids or []) + [inv.id]
+    db.flush()
+    audit.log(db, user, "LOADING_SHORT", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number, reason=reason,
+              field="CARTONS", old=row["total"], new=row["scanned"], details={"invoice": inv.invoice_no})
+
+
+# ----------------------------------------------------------------------------- the gatepass
+def check_ready(db: Session, lo: Loading) -> list[dict]:
+    """Rows of the loading when it can become a gatepass; BusinessError naming the partial invoices otherwise."""
+    _require_open(lo)
+    rows = summary(db, lo)
+    if not rows:
+        raise BusinessError("Nothing is loaded yet - scan the cartons first")
+    partial = [r for r in rows if not r["complete"]]
+    if partial:
+        raise BusinessError("; ".join(
+            f"{r['invoice'].invoice_no}: {r['total'] - r['scanned']} carton{'s' if r['total'] - r['scanned'] != 1 else ''} not loaded"
+            for r in partial))
+    return rows
+
+
+def prepare_gatepass(db: Session, user: User, lo: Loading) -> dict:
+    """Before the builder opens: refuse partial invoices; a short invoice's carton count becomes what is loaded
+    (the Depot Manager approved it). Returns {ids, cases:{invoice_id: n}}."""
+    if not user.can("load.plan"):
+        raise BusinessError("Only the Depot Manager can make the gate pass from a loading")
+    rows = check_ready(db, lo)
+    for r in rows:
+        inv = r["invoice"]
+        if r["short"] and inv.boxes != r["scanned"]:
+            audit.log(db, user, "OVERRIDE_APPLIED", "OVERRIDE", record_type="Invoice", record_id=inv.id,
+                      ref=inv.invoice_no, field="BOXES", old=inv.boxes, new=r["scanned"],
+                      reason=f"Short load on {lo.number}")
+            inv.boxes_source, inv.boxes = "OVERRIDE", r["scanned"]
+    return {"ids": [r["invoice"].id for r in rows], "cases": {r["invoice"].id: r["scanned"] for r in rows}}
+
+
+def precheck(db: Session, user: User, loading_id: int) -> Loading:
+    """Before the builder creates the gatepass: the loading is open, in scope, and has no partial invoice."""
+    if not user.can("load.plan"):
+        raise BusinessError("Only the Depot Manager can make the gate pass from a loading")
+    lo = get(db, user, loading_id)
+    check_ready(db, lo)
+    return lo
+
+
+def link_slip(db: Session, user: User, lo: Loading, slip: DispatchSlip) -> None:
+    """The builder made `slip` from this loading: tie them together. Raises BusinessError (the builder rolls back)."""
+    on = _on(db, lo)
+    slip_invs = {ln.invoice_id for ln in slip.lines}
+    if not slip_invs <= {c.invoice_id for c in on}:
+        raise BusinessError("The gatepass has an invoice that is not loaded on " + lo.number)
+    for c in on:
+        if c.invoice_id not in slip_invs:   # the invoice was dropped in the builder: its cartons come off
+            _take_back(c, lo)
+        elif c.slip_id != slip.id:
+            raise BusinessError(f"Carton {c.case_code} was not tied to the gatepass - try again")
+    for inv_id in slip_invs & set(lo.short_ids or []):   # short invoices: the cartons left behind keep waiting
+        for c in cs.label_first_cartons(db, inv_id):
+            if c.loading_id is None:
+                c.left_loading_id = lo.id
+    slip.verified_cases = len([c for c in on if c.invoice_id in slip_invs])  # already scanned while loading
+    lo.slip_id, lo.status = slip.id, Loading.MADE
+    audit.log(db, user, "LOADING_MADE", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number,
+              details={"dispatch_no": slip.dispatch_no, "vehicle": lo.vehicle_no, "invoices": len(slip_invs)})
+
+
+# ----------------------------------------------------------------------------- waiting to load
+def waiting(db: Session, user: User) -> "OrderedDict[str, dict]":
+    """Cartons taken off a loading and not on one again, by area: {area: {invoices: {inv_id: n}, cartons, left}}."""
+    db.flush()
+    stmt = apply_invoice_scope(select(DispatchCase).join(Invoice, Invoice.id == DispatchCase.invoice_id), user).where(
+        DispatchCase.left_loading_id.is_not(None), DispatchCase.slip_id.is_(None), DispatchCase.loading_id.is_(None),
+        DispatchCase.label_first.is_(True), DispatchCase.status != CaseStatus.VOID)
+    out: "OrderedDict[str, dict]" = OrderedDict()
+    for c in db.scalars(stmt.order_by(DispatchCase.invoice_id, DispatchCase.seq_in_invoice)):
+        area = c.invoice.location.name if c.invoice.location else "No area"
+        g = out.setdefault(area, {"invoices": OrderedDict(), "cartons": 0, "left": None, "left_from": None})
+        g["invoices"].setdefault(c.invoice_id, {"invoice": c.invoice, "cartons": 0})["cartons"] += 1
+        g["cartons"] += 1
+        if g["left"] is None or (c.loaded_at and c.loaded_at > g["left"]):
+            g["left"], g["left_from"] = c.loaded_at, c.left_loading_id
+    return OrderedDict(sorted(out.items()))
+
+
+def banners(db: Session, user: User, lo: Loading) -> list[str]:
+    """Open loading has an invoice for an area that also has waiting cartons: tell the loader."""
+    wait = waiting(db, user)
+    areas = {r["invoice"].location.name if r["invoice"].location else "No area" for r in summary(db, lo)}
+    out = []
+    for area, g in wait.items():
+        if area in areas:
+            left = f" (left from L-{g['left_from']:04d}" + (f" on {g['left']:%d %b}" if g["left"] else "") + ")" \
+                if g["left_from"] else ""
+            n = len(g["invoices"])
+            out.append(f"Also waiting for {area}: {n} invoice{'s' if n != 1 else ''}, {g['cartons']} "
+                       f"carton{'s' if g['cartons'] != 1 else ''}{left}. Scan them to load.")
+    return out
+
+
+# ----------------------------------------------------------------------------- garage default
+def last_garage(db: Session, inv: Invoice, cache: dict | None = None) -> int | None:
+    """Transporter last used for this invoice's delivery location (a default only - staff can change it)."""
+    key = (inv.customer_location_id, None if inv.customer_location_id else inv.location_id)
+    if cache is not None and key in cache:
+        return cache[key]
+    stmt = (select(DispatchAllocation.receiving_transporter_id, DispatchSlip.transporter_id)
+            .select_from(DispatchSlipLine)
+            .join(DispatchSlip, DispatchSlip.id == DispatchSlipLine.slip_id)
+            .join(Invoice, Invoice.id == DispatchSlipLine.invoice_id)
+            .outerjoin(DispatchAllocation, DispatchAllocation.line_id == DispatchSlipLine.id)
+            .where(DispatchSlip.is_void.is_(False), Invoice.id != inv.id, DispatchSlip.cfa_id == inv.cfa_id))
+    if inv.customer_location_id:
+        stmt = stmt.where(Invoice.customer_location_id == inv.customer_location_id)
+    else:
+        stmt = stmt.where(Invoice.customer_location_id.is_(None), Invoice.location_id == inv.location_id)
+    row = db.execute(stmt.order_by(DispatchSlip.id.desc(), DispatchAllocation.id.desc()).limit(1)).first()
+    tid = (row[0] or row[1]) if row else None
+    if cache is not None:
+        cache[key] = tid
+    return tid

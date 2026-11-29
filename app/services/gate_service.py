@@ -56,6 +56,9 @@ def scan_cases(db: Session, gate_user: User, slip: DispatchSlip, *, station: str
         if not res["ok"]:
             raise BusinessError(f"Case {c.case_code} of {slip.dispatch_no} was refused at the gate: {res['message']}")
         n += 1
+    for p in pws.active(db, slip):  # v1.9: the guard scans every Garage Pawati too (setting gate.pawati_scan_required)
+        pws.gate_scan(db, gate_user, slip, f"PW{p.id}", station)
+    db.flush()
     return n
 
 

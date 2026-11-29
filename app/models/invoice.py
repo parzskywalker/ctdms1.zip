@@ -487,6 +487,10 @@ class DispatchCase(Base):
     status: Mapped[str] = mapped_column(String(14), default=CaseStatus.LABEL_PENDING)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # v1.9 step 2: scanned into a vehicle while loading; left_loading_id = the loading it was taken off (waiting to load)
+    loading_id: Mapped[int | None] = mapped_column(ForeignKey("loadings.id"), index=True)
+    loaded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    left_loading_id: Mapped[int | None] = mapped_column(Integer)
 
     invoice = relationship("Invoice")
     slip = relationship("DispatchSlip", back_populates="cases")
@@ -530,7 +534,9 @@ class DispatchExceptionKind:
     URGENT_TRIP = "URGENT_TRIP"      # gatepass before labels (Depot Manager)
     ELIGIBILITY = "ELIGIBILITY"      # transporter that does not serve the depot
     GATE = "GATE"                    # gone out with cartons not scanned
-    LABELS = {BOX_COUNT: "Carton count differs from invoice", URGENT_TRIP: "Urgent single trip",
+    LOAD_SHORT = "LOAD_SHORT"        # v1.9: invoice let go with fewer cartons than labelled
+    LABELS = {LOAD_SHORT: "Short load (cartons left behind)",
+              BOX_COUNT: "Carton count differs from invoice", URGENT_TRIP: "Urgent single trip",
               ELIGIBILITY: "Transporter not normally allowed", GATE: "Gate exception"}
 
 
@@ -555,6 +561,31 @@ class DispatchException(Base):
     @property
     def label(self) -> str:
         return DispatchExceptionKind.LABELS.get(self.kind, self.kind)
+
+
+class Loading(Base):
+    """v1.9 step 2: one vehicle being loaded. Cartons are scanned into it; its invoices then become one gatepass."""
+
+    __tablename__ = "loadings"
+
+    OPEN, MADE, CANCELLED = "OPEN", "MADE", "CANCELLED"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cfa_id: Mapped[int] = mapped_column(ForeignKey("cfas.id"), index=True)
+    vehicle_no: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(12), default="OPEN", index=True)
+    slip_id: Mapped[int | None] = mapped_column(ForeignKey("dispatch_slips.id"))
+    short_ids: Mapped[list | None] = mapped_column(JSON, default=list)  # invoices the Depot Manager lets go short
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    cfa = relationship("CFA")
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    slip = relationship("DispatchSlip")
+
+    @property
+    def number(self) -> str:
+        return f"L-{self.id:04d}"
 
 
 class LoadPlan(Base):
