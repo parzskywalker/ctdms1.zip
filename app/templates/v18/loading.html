@@ -96,6 +96,9 @@
     busy = false;
     if (queue.length) handle(queue.shift());
   }
+  // a refusal from Make gate pass / Take off arrives as a page message above the fold: show it in the scan line too
+  (function () { const a = document.querySelector('.alert'); if (a) { const m = $('msg');
+    m.textContent = a.textContent.trim(); m.className = 'msg ' + (a.classList.contains('alert-error') ? 'bad' : 'ok'); } })();
   $('scanform').addEventListener('submit', (e) => { e.preventDefault(); handle($('scan').value); $('scan').value = ''; $('scan').focus(); });
   $('scan').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); handle($('scan').value); $('scan').value = ''; } });
   $('rm').addEventListener('click', () => {
