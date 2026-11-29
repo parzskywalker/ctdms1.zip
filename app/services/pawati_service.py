@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.models.invoice import DispatchMode, PickupMode
 from app.services import audit
+from app.services import case_service as cs
 from app.services import settings_service as cfg
 from app.services.errors import BusinessError
 from app.services.utils import local_now, money, next_sequence
@@ -51,11 +52,20 @@ def _build(db: Session, user: User | None, slip: DispatchSlip, allocs: list[Disp
                         for i in {x.invoice_id for x in items}}
         amount = sum((money(inv_cache[a.invoice_id].sales_value or 0) * a.cases / (total_by_inv[a.invoice_id] or 1)
                       for a in items), Decimal("0"))
+        # v1.9: invoices clubbed with an invoice of this Pawati ride in the same cartons: listed and valued here
+        mates: dict[int, Invoice] = {}
+        for a in items:
+            g = cs.active_group(db, inv_cache[a.invoice_id])
+            if g is not None and g.lead_invoice_id == a.invoice_id:
+                mates.update({m.id: m for m in cs.group_invoices(db, g)[1:]})
+        amount += sum((money(m.sales_value or 0) for m in mates.values()), Decimal("0"))
+        bill_names = list(dict.fromkeys([inv_cache[a.invoice_id].invoice_no for a in items] +
+                                        [m.invoice_no for m in mates.values()]))
         no = next_sequence(db, seq_name(slip.cfa_id))
         p = GaragePawati(
             cfa_id=slip.cfa_id, pawati_no=no, slip_id=slip.id, receiving_transporter_id=tid, customer_id=cust_id,
             location_id=first.location_id, company_id=co_id, cartons=sum(a.cases for a in items),
-            bill_nos=", ".join(dict.fromkeys(inv_cache[a.invoice_id].invoice_no for a in items)),
+            bill_nos=", ".join(bill_names),
             amount=money(amount), freight=money(sum((a.freight for a in items), Decimal("0"))),
             supersedes_id=supersedes.id if supersedes else None, generated_by_id=user.id if user else None)
         tr = items[0].transporter
@@ -75,6 +85,18 @@ def _build(db: Session, user: User | None, slip: DispatchSlip, allocs: list[Disp
                                                                   "cartons": p.cartons, "bills": p.bill_nos})
         out.append(p)
     return out
+
+
+def supersede_for_late(db: Session, user: User, slip: DispatchSlip, p: GaragePawati,
+                       extra: list[DispatchAllocation] | None = None) -> list[GaragePawati]:
+    """v1.9: a late invoice joined this trip: the Pawati is made again (new number, the old one cancelled) so that it lists
+    the new invoice (and its cartons); the new one prints like any other."""
+    allocs = [db.get(DispatchAllocation, ln.allocation_id) for ln in p.lines] + list(extra or [])
+    p.status = PawatiStatus.CANCELLED
+    p.cancel_reason, p.cancelled_at, p.cancelled_by_id = "Late invoice added to the gatepass", utcnow(), user.id
+    audit.log(db, user, "PAWATI_CANCELLED", MODULE, record_type="GaragePawati", record_id=p.id,
+              ref=f"{p.cfa.code}/{p.pawati_no}", reason="Late invoice added to the gatepass")
+    return _build(db, user, slip, allocs, supersedes=p)
 
 
 def generate(db: Session, user: User | None, slip: DispatchSlip) -> list[GaragePawati]:

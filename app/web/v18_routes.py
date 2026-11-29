@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import (
-    CaseScan, CaseStatus, DispatchCase, DispatchException, DispatchSlip, Invoice, InvoiceStatus, User, utcnow,
+    CaseGroup, CaseScan, CaseStatus, DispatchCase, DispatchException, DispatchSlip, Invoice, InvoiceStatus, User, utcnow,
 )
 from app.models.pawati import GaragePawati, PawatiStatus
 from app.security.auth import csrf_protect, require
@@ -61,6 +61,8 @@ def _open_invoices(db: Session, user: User) -> list[Invoice]:
 def labels_desk(request: Request, db: Session = Depends(get_db), user: User = Depends(require("case.print"))):
     invs = _open_invoices(db, user)
     state = _carton_state(db, [i.id for i in invs])
+    invs = [i for i in invs if not cs.is_member(db, i)]  # v1.9: a club is ONE row, under its first invoice
+    clubs = {i.id: cs.active_group(db, i) for i in invs if i.case_group_id}
     todo = [i for i in invs if i.id not in state or state[i.id]["pending"]]
     done = sorted((i for i in invs if i.id in state and not state[i.id]["pending"]), key=lambda i: -i.id)
     # v1.9: labels can be reprinted until the goods leave - invoices on a gate pass that has not gone out yet
@@ -71,12 +73,19 @@ def labels_desk(request: Request, db: Session = Depends(get_db), user: User = De
         slip = inv.dispatch_slip
         if slip is None or slip.is_void or slip.gate_out_at:
             continue
+        if cs.is_member(db, inv):
+            continue
         pos = [k for k, c in enumerate(cs.cases_of(db, slip), 1) if c.invoice_id == inv.id]
         if pos:
+            if inv.case_group_id:
+                clubs[inv.id] = cs.active_group(db, inv)
             on_gp.append({"inv": inv, "slip": slip, "lo": pos[0], "hi": pos[-1], "n": len(pos)})
     plain = {i.id: cs.is_plain(db, i) for i in invs + [r["inv"] for r in on_gp]}
+    gnos = {iid: cs.invoice_numbers_text([m.invoice_no for m in cs.group_invoices(db, g)])
+            for iid, g in clubs.items() if g is not None}
+    plain.update({iid: any(cs.is_plain(db, m) for m in cs.group_invoices(db, g)) for iid, g in clubs.items() if g is not None})
     return render(request, "v18/labels_desk.html", {
-        "title": "Labels to Print", "rows": todo, "done": done, "state": state, "on_gp": on_gp, "plain": plain,
+        "title": "Labels to Print", "rows": todo, "done": done, "state": state, "on_gp": on_gp, "plain": plain, "gnos": gnos, "clubs": clubs,
         "can_exception": user.can("exception.approve"), "can_reprint": user.can("case.reprint"),
         "n_all": sum(1 for i in todo if i.id in state or (i.boxes or 0) > 0)})
 
@@ -101,6 +110,61 @@ def labels_plain(request: Request, form=Depends(get_form), db: Session = Depends
     return redirect("/labels-desk")
 
 
+@router.post("/labels-desk/club")
+def labels_club_form(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                     user: User = Depends(require("case.print"))):
+    """v1.9: the ticked invoices of one customer share cartons: ask the carton count (one small page)."""
+    ids = [i for i in dict.fromkeys(safe_int(x) for x in form.getlist("ids")) if i]
+    try:
+        invs = sorted((_inv(db, user, i) for i in ids), key=lambda i: (i.invoice_date, i.id))
+        if len(invs) < 2:
+            raise BusinessError("Tick at least 2 invoices to club")
+        if len({i.customer_id for i in invs}) > 1:
+            raise BusinessError("Club only invoices of one customer")
+        for inv in invs:
+            if cs.active_group(db, inv) or cs.label_first_cartons(db, inv.id):
+                raise BusinessError(f"Invoice {inv.invoice_no} already has its labels or is clubbed")
+    except BusinessError as e:
+        flash(request, e.message, "error")
+        return redirect("/labels-desk")
+    boxes = [i.boxes for i in invs]
+    return render(request, "v18/club.html", {"title": "Club invoices", "invs": invs, "ids": ids,
+                                             "default": sum(boxes) if all(boxes) else ""})
+
+
+@router.post("/labels-desk/club/make")
+def labels_club_make(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                     user: User = Depends(require("case.print"))):
+    ids = [i for i in dict.fromkeys(safe_int(x) for x in (form.get("ids") or "").split(",")) if i]
+    try:
+        g = cs.club_invoices(db, user, [_inv(db, user, i) for i in ids], safe_int(form.get("count")) or 0)
+    except BusinessError as e:
+        db.rollback()
+        flash(request, e.message, "error")
+        return redirect("/labels-desk")
+    db.commit()
+    return redirect(f"/labels-desk/{g.lead_invoice_id}/print")
+
+
+@router.post("/labels-desk/unclub")
+def labels_unclub(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                  user: User = Depends(require("case.print"))):
+    g = db.get(CaseGroup, safe_int(form.get("id")) or 0)
+    if g is None:
+        flash(request, "Club not found.", "error")
+        return redirect("/labels-desk")
+    _inv(db, user, g.lead_invoice_id)
+    try:
+        n = cs.unclub(db, user, g)
+    except BusinessError as e:
+        db.rollback()
+        flash(request, e.message, "error")
+        return redirect("/labels-desk")
+    db.commit()
+    flash(request, f"Club undone: {n} carton label(s) are now void - label the invoices again on their own.", "success")
+    return redirect("/labels-desk")
+
+
 @router.post("/labels-desk/print-all")
 def labels_print_all(request: Request, db: Session = Depends(get_db), user: User = Depends(require("case.print"))):
     """v1.9: labels for every invoice still to print, at the invoice's own carton count, on one print run."""
@@ -108,6 +172,8 @@ def labels_print_all(request: Request, db: Session = Depends(get_db), user: User
     state = _carton_state(db, [i.id for i in invs])
     skipped = []
     for inv in invs:
+        if cs.is_member(db, inv):
+            continue  # a club's labels are made once, under its first invoice
         if inv.id in state:
             continue  # already made (maybe not confirmed yet): printed again in the same run
         if not (inv.boxes or 0) > 0:
@@ -212,7 +278,10 @@ def ready_to_load(request: Request, db: Session = Depends(get_db), user: User = 
     for i in sorted(ready, key=lambda x: ((x.location.name if x.location else ""), x.invoice_date, x.id)):
         groups.setdefault(i.location.name if i.location else "No area", []).append(i)
     totals = {a: sum(state[i.id]["total"] for i in invs) for a, invs in groups.items()}
+    gnos = {i.id: cs.invoice_numbers_text([m.invoice_no for m in cs.group_invoices(db, g)])
+            for i in ready if i.case_group_id for g in [cs.active_group(db, i)] if g is not None}
     return render(request, "v18/ready_to_load.html", {"title": "Ready to Load", "groups": groups, "state": state,
+                                                       "gnos": gnos,
                                                        "totals": totals,
                                                        "can_plan": user.can("load.plan")})
 

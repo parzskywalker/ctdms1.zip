@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.9.0 (in progress)
+- Step 3: Club invoices of one customer into shared cartons (Labels to Print: tick, Club / F7, type the carton count; every label lists all invoice numbers, "+N more" beyond 6; Un-club before any gate pass; a club moves to the vehicle together and its cartons are charged once; migration 0025). Add a late invoice to a gate pass before it leaves (inside existing cartons - same codes - or in new cartons; the gate pass, labels and Garage Pawati are brought up to date for reprint).
 - Step 1: Plain labels (no Tulsyan name and logo) per invoice on Labels to Print (button or P, tick + Make ticked Plain) and an optional Settings rule (company code + invoice number start, empty by default); kept apart only in the audit log (module "Plain labels"). Labels can be reprinted until the goods leave (invoices on a gate pass not yet out, same codes, no questions). Garage Pawati: no company line, no signature boxes, 8 mm tear gap with a dashed line between the 4 slips; the firm line can no longer be squeezed out.
 
 ## v1.8.0 (pilot release, branch `claude/v1.8-load-planning`) — labels first, phone gate check, cloud server

@@ -52,7 +52,7 @@
   <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org }}</span>{% endif %}<span class="date">{{ today.strftime('%d-%m-%Y') }}</span></div>
   <div class="cust">{{ r.customer.name }}</div>
   <div class="area">{{ r.location.name if r.location else '' }}</div>
-  <div class="inv">Inv {{ r.invoice.invoice_no }} <span class="meta">· {{ r.company_codes }}</span></div>
+  <div class="inv">Inv {{ r.inv_text }} <span class="meta">· {{ r.company_codes }}</span></div>
   <div class="row"><div class="bc">{{ c.case_code|barcode_svg }}<div class="code">{{ c.case_code }}</div></div><div class="case">{{ c.seq_in_invoice }} / {{ totals[r.invoice.id] }}</div></div>
 </div>
 {% endfor %}

@@ -19,6 +19,7 @@ from app.security.auth import csrf_protect, require
 from app.services import case_service as cs
 from app.services import pawati_service as pws
 from app.services import dispatch_service as ds
+from app.services import late_service as late
 from app.services import local_auto_service as las
 from app.services import einvoice_service as einv
 from app.services import eligibility_service as es
@@ -75,11 +76,16 @@ def _inv_json(db: Session, inv: Invoice) -> dict:
     elif inv.status == S.RATE_MISSING and ds.freight_source(db) == "COMPANY":
         blocked = inv.exception_reason
     cu = inv.customer
-    return {"id": inv.id, "invoice_no": inv.invoice_no, "date": inv.invoice_date.strftime("%d-%m-%Y"),
+    club = cs.active_group(db, inv)
+    cases = inv.boxes
+    if club is not None:  # v1.9: the club's first invoice carries all the cartons, the others none
+        cases = len(cs.label_first_cartons(db, inv.id)) if club.lead_invoice_id == inv.id else 0
+    return {"club_role": None if club is None else ("lead" if club.lead_invoice_id == inv.id else "member"),
+            "id": inv.id, "invoice_no": inv.invoice_no, "date": inv.invoice_date.strftime("%d-%m-%Y"),
             "customer": cu.name, "customer_id": cu.id, "type": cu.type_label, "location": inv.location.name,
             "location_id": inv.location_id, "company": inv.company.code, "company_label": inv.company_codes, "company_id": inv.company_id,
             "cfa_id": inv.cfa_id, "rcode": inv.recognition_code or "",
-            "amount": float(inv.sales_value or 0), "cases": inv.boxes, "status": inv.status_label,
+            "amount": float(inv.sales_value or 0), "cases": cases, "status": inv.status_label,
             "company_freight": float(inv.freight_amount) if inv.freight_amount is not None else None,
             "company_rate": float(inv.rate_per_box) if inv.rate_per_box is not None else None,
             "blocked": blocked, "capture": inv.capture_mode,
@@ -137,10 +143,16 @@ def _builder(request: Request, db: Session, user: User, *, ids: list[int] | None
         "can_group_cross": user.can("dispatch.group_cross_company")}, status_code=status_code)
 
 
+def _with_club_mates(db: Session, ids: list[int]) -> list[int]:
+    """v1.9: invoices clubbed into shared cartons move together - picking one brings the others."""
+    invs = [i for i in (db.get(Invoice, x) for x in ids) if i is not None]
+    return [i.id for i in cs.with_group_mates(db, invs)]
+
+
 @router.api_route("/gatepass/new", methods=["GET"])
 def new_gatepass(request: Request, db: Session = Depends(get_db), user: User = Depends(require("dispatch.operate"))):
     ids = [safe_int(x) for x in request.query_params.getlist("ids")]
-    return _builder(request, db, user, ids=[i for i in ids if i])
+    return _builder(request, db, user, ids=_with_club_mates(db, [i for i in ids if i]))
 
 
 @router.post("/gatepass/prepare")
@@ -148,7 +160,7 @@ def prepare(request: Request, form=Depends(get_form), db: Session = Depends(get_
             user: User = Depends(require("dispatch.operate"))):
     """From the pending-dispatch list: selected invoices open in the gatepass builder."""
     ids = [safe_int(x) for x in form.getlist("ids")]
-    return _builder(request, db, user, ids=[i for i in ids if i])
+    return _builder(request, db, user, ids=_with_club_mates(db, [i for i in ids if i]))
 
 
 @router.post("/gatepass/scan")
@@ -220,8 +232,11 @@ def create(request: Request, form=Depends(get_form), db: Session = Depends(get_d
         recv = {}
         for inv in invs:  # v1.7 local-auto path: recv_<invoice> = "12" (one receiver) or "12:3,14:2" (split)
             raw = (form.get(f"recv_{inv.id}") or "").strip()
-            if raw:
-                n_all = safe_int(form.get(f"cases_{inv.id}")) or inv.boxes or 0
+            if raw and not cs.is_member(db, inv):
+                club = cs.active_group(db, inv)
+                n_all = len(cs.label_first_cartons(db, inv.id)) if club else \
+                    safe_int(form.get(f"cases_{inv.id}")) or inv.boxes or 0
+
                 parts = [x.split(":") for x in raw.split(",") if x.strip()]
                 recv[inv.id] = [(safe_int(p[0]), safe_int(p[1]) if len(p) > 1 else n_all) for p in parts]
         req.receivers = recv or None
@@ -358,7 +373,10 @@ def detail(slip_id: int, request: Request, db: Session = Depends(get_db), user: 
             LabelPrintLog.slip_id == slip.id).order_by(LabelPrintLog.id.desc()))}.values()) if cases else [],
         "title": f"Gatepass {slip.dispatch_no}", "slip": slip, "groups": list(groups.values()), "invs": invs,
         "print_events": print_events, "complete_blockers": complete_blockers, "alerts": alerts,
-        "needs_conversion": cs.needs_conversion(slip), "slip_size": cfg.get(db, "dispatch.default_slip_size")})
+        "needs_conversion": cs.needs_conversion(slip), "slip_size": cfg.get(db, "dispatch.default_slip_size"),
+        "late_changed": ",".join(c for c in (request.query_params.get("changed") or "").split(",") if c.isdigit())
+        if request.query_params.get("late") else None,
+        "can_late": user.can("case.print") and not slip.is_void and not slip.gate_out_at and slip.case_control == "REQUIRED"})
 
 
 @router.get("/gatepass/{slip_id:int}/labels")
@@ -405,6 +423,9 @@ def _case_labels(request: Request, db: Session, user: User, slip: DispatchSlip):
     lo, hi = safe_int(qp.get("from"), 1, minimum=1), safe_int(qp.get("to"), len(allc) or 1, minimum=1)
     pos = {c.id: i + 1 for i, c in enumerate(allc)}
     chosen = [c for c in chosen if lo <= pos[c.id] <= hi]
+    if qp.get("ids"):  # v1.9: exactly these cartons (the ones a late invoice changed)
+        want = {i for i in (safe_int(x) for x in qp.get("ids").split(",")) if i}
+        chosen = [c for c in allc if c.id in want]
     carrier = slip.transporter.name if slip.transporter else (slip.outside_auto.name if slip.outside_auto
                                                                else "Self pickup")
     log = list(db.scalars(select(LabelPrintLog).where(LabelPrintLog.slip_id == slip.id).order_by(LabelPrintLog.id.desc())
@@ -445,6 +466,38 @@ def print_response(request: Request, items: list, size: str, mode: str):
                         headers={"Content-Disposition": f'inline; filename="{name}.pdf"'})
     return templates.TemplateResponse(request, "dispatch/slip_print.html",
                                       {"items": items, "size": size, "request": request})
+
+
+@router.get("/gatepass/{slip_id:int}/late")
+def late_form(slip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("case.print"))):
+    slip = _slip(db, user, slip_id)
+    return render(request, "gatepass/late.html", {
+        "title": f"Add a late invoice · {slip.dispatch_no}", "slip": slip, "invoices": late.candidates(db, user, slip),
+        "open": not slip.is_void and not slip.gate_out_at})
+
+
+@router.post("/gatepass/{slip_id:int}/late")
+def late_add(slip_id: int, request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+             user: User = Depends(require("case.print"))):
+    """v1.9: an invoice of the same customer turned up after the gatepass was made: inside existing cartons or in new ones."""
+    slip = _slip(db, user, slip_id)
+    try:
+        inv = db.get(Invoice, safe_int(form.get("invoice_id")) or 0)
+        if inv is None:
+            raise BusinessError("Choose the invoice to add")
+        if form.get("how") == "new":
+            res = late.add_late_invoice(db, user, slip, inv, new_cartons=safe_int(form.get("count")) or 0)
+        else:
+            codes = [x for x in (form.get("codes") or "").replace(",", " ").split() if x]
+            res = late.add_late_invoice(db, user, slip, inv, codes=codes)
+    except BusinessError as e:
+        db.rollback()
+        flash(request, e.message, "error")
+        return redirect(f"/gatepass/{slip.id}/late")
+    db.commit()
+    flash(request, f"Invoice {inv.invoice_no} added to gatepass {slip.dispatch_no}. Reprint the changed labels, the gatepass "
+                   "and the Garage Pawati so every printout matches.", "success")
+    return redirect(f"/gatepass/{slip.id}?late=1&changed={','.join(str(i) for i in res['changed'])}")
 
 
 @router.post("/gatepass/{slip_id:int}/print")

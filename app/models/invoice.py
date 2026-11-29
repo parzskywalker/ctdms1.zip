@@ -149,6 +149,7 @@ class Invoice(Base, TimestampMixin):
     pod_file: Mapped[str | None] = mapped_column(String(255))
     pod_source: Mapped[str | None] = mapped_column(String(10))  # STAFF / CUSTOMER
     plain_labels: Mapped[bool | None] = mapped_column(Boolean)  # v1.9: None = Settings rule, True/False = chosen
+    case_group_id: Mapped[int | None] = mapped_column(Integer, index=True)  # v1.9: clubbed with other invoices of the customer
     pod_at: Mapped[datetime | None] = mapped_column(DateTime)
     pod_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
@@ -480,6 +481,7 @@ class DispatchCase(Base):
     slip_id: Mapped[int | None] = mapped_column(ForeignKey("dispatch_slips.id"))  # v1.8: empty until a gatepass is made
     line_id: Mapped[int | None] = mapped_column(ForeignKey("dispatch_slip_lines.id"))
     label_first: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # v1.8: labelled before planning
+    group_id: Mapped[int | None] = mapped_column(Integer, index=True)  # v1.9: the carton holds several invoices (CaseGroup)
     allocation_id: Mapped[int | None] = mapped_column(Integer)  # set when a receiving transporter is allocated (Phase 6)
     seq_in_invoice: Mapped[int] = mapped_column(Integer)
     seq_in_consignment: Mapped[int] = mapped_column(Integer)
@@ -490,6 +492,21 @@ class DispatchCase(Base):
 
     invoice = relationship("Invoice")
     slip = relationship("DispatchSlip", back_populates="cases")
+
+
+class CaseGroup(Base):
+    """v1.9: several invoices of ONE customer packed in the same cartons. The cartons are DispatchCase rows whose
+    invoice_id is the lead (first) invoice; the other invoices ride along with 0 cartons so freight is charged once."""
+
+    __tablename__ = "case_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
+    lead_invoice_id: Mapped[int] = mapped_column(Integer)
+    cartons: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime)  # un-clubbed
 
 
 class CaseScan(Base):

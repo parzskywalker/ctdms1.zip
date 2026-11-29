@@ -21,6 +21,7 @@
     <a class="btn" href="/gatepass/{{ slip.id }}/labels?sheet=a4" target="_blank" title="10 labels per A4 sheet">Labels (A4)</a>
     {% endif %}
     {% endif %}
+    {% if can_late %}<a class="btn" href="/gatepass/{{ slip.id }}/late" data-key="F7" title="Another invoice of this customer turned up after the gatepass was made">Add a late invoice</a>{% endif %}
     {% if can('dispatch.operate') %}<a class="btn" href="/gatepass/new" data-key="F2">New gatepass</a>{% endif %}
   </div>
 </div>
@@ -71,6 +72,22 @@
   </form>
 
   <div>
+    {% if late_changed is not none %}
+    <div class="card" id="late-done"><h3 style="margin-top:0">Late invoice added - print again</h3>
+      <p class="small" style="margin:0 0 8px">The older printouts are now out of date. Print these again so every paper matches.</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        {% if late_changed %}<a class="btn btn-primary" href="/gatepass/{{ slip.id }}/labels?show=all&ids={{ late_changed }}" target="_blank">Reprint changed labels</a>{% endif %}
+        <form method="post" action="/gatepass/{{ slip.id }}/print" target="_blank" class="row" style="margin:0;gap:4px" data-refresh-after>
+          <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="size" value="{{ slip_size or 'A5' }}"><input type="hidden" name="mode" value="print">
+          <input type="hidden" name="reason" value="Late invoice added">
+          <button class="btn" type="submit" {% if labels_pending %}disabled title="Print the case labels first"{% endif %}>Reprint gate pass</button>
+        </form>
+        {% if pawatis %}<form method="post" action="/pawati/print" target="_blank" class="row" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">{% for p in pawatis %}{% if not p.print_count %}<input type="hidden" name="ids" value="{{ p.id }}">{% endif %}{% endfor %}
+          <button class="btn" type="submit">Reprint Pawati</button></form>{% endif %}
+      </div>
+    </div>
+    {% endif %}
     {% if needs_conversion %}
     <div class="card" id="legacy-labels">
       <h3 style="margin-top:0">Case labels needed</h3>

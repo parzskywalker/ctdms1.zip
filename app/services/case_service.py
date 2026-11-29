@@ -15,7 +15,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import CaseScan, CaseStatus, DispatchCase, DispatchSlip, Invoice, LabelPrintLog, User, utcnow
+from app.models import CaseGroup, CaseScan, CaseStatus, DispatchCase, DispatchSlip, Invoice, LabelPrintLog, User, utcnow
 from app.services import audit
 from app.services.errors import BusinessError
 from app.services.utils import next_sequence_block
@@ -154,6 +154,9 @@ def label_invoice(db: Session, user: User, inv: Invoice, count: int, reason: str
         raise BusinessError(f"Invoice {inv.invoice_no} is already on a gatepass or closed")
     if label_first_cartons(db, inv.id):
         raise BusinessError(f"Invoice {inv.invoice_no} already has its labels - reprint them instead")
+    if active_group(db, inv):
+        raise BusinessError(f"Invoice {inv.invoice_no} is clubbed with other invoices - its labels are the club's labels "
+                            "(un-club it first to label it alone)")
     if not count or count <= 0 or count > 5000:
         raise BusinessError("Enter the number of cartons (1 to 5000)")
     if inv.boxes and count != inv.boxes:
@@ -181,6 +184,112 @@ def label_invoice(db: Session, user: User, inv: Invoice, count: int, reason: str
     return cartons
 
 
+# ----------------------------------------------------------------------------- v1.9 clubbed invoices (shared cartons)
+MAX_NOS_ON_LABEL = 6
+
+
+def active_group(db: Session, inv: Invoice) -> CaseGroup | None:
+    if not inv.case_group_id:
+        return None
+    g = db.get(CaseGroup, inv.case_group_id)
+    return g if g is not None and g.voided_at is None else None
+
+
+def group_invoices(db: Session, g: CaseGroup) -> list[Invoice]:
+    """The invoices of a club, the lead (the one the cartons are filed under) first."""
+    invs = list(db.scalars(select(Invoice).where(Invoice.case_group_id == g.id).order_by(Invoice.id)))
+    return sorted(invs, key=lambda i: i.id != g.lead_invoice_id)
+
+
+def is_member(db: Session, inv: Invoice) -> bool:
+    """A clubbed invoice that is not the lead: it carries no cartons of its own."""
+    g = active_group(db, inv)
+    return g is not None and g.lead_invoice_id != inv.id
+
+
+def with_group_mates(db: Session, invs: list[Invoice]) -> list[Invoice]:
+    """The invoices plus every club-mate not in the list (a club moves as one)."""
+    out = list(invs)
+    have = {i.id for i in out}
+    for inv in list(out):
+        g = active_group(db, inv)
+        for m in (group_invoices(db, g) if g else []):
+            if m.id not in have and m.status != "CANCELLED":
+                out.append(m)
+                have.add(m.id)
+    return out
+
+
+def invoice_numbers_text(nos: list[str]) -> str:
+    """Up to 6 numbers in full; more than 6: the first 5 and '+N more'."""
+    if len(nos) <= MAX_NOS_ON_LABEL:
+        return ", ".join(nos)
+    return ", ".join(nos[:5]) + f" +{len(nos) - 5} more"
+
+
+def club_invoices(db: Session, user: User, invs: list[Invoice], count: int) -> CaseGroup:
+    """Labels for several invoices of ONE customer packed in the same cartons: `count` cartons, each labelled with every
+    invoice number. Before any gate pass; the invoices then move to the vehicle together."""
+    from app.models import InvoiceStatus
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to print case labels")
+    invs = list({i.id: i for i in invs}.values())
+    if len(invs) < 2:
+        raise BusinessError("Tick at least 2 invoices to club")
+    if len({i.customer_id for i in invs}) > 1:
+        raise BusinessError("Club only invoices of one customer")
+    for inv in invs:
+        if inv.status not in InvoiceStatus.PRE_SLIP or inv.status == InvoiceStatus.CANCELLED:
+            raise BusinessError(f"Invoice {inv.invoice_no} is already on a gatepass or closed")
+        if active_group(db, inv):
+            raise BusinessError(f"Invoice {inv.invoice_no} is already clubbed - un-club it first")
+        if label_first_cartons(db, inv.id):
+            raise BusinessError(f"Invoice {inv.invoice_no} already has its labels - club only invoices without labels")
+    if not count or count <= 0 or count > 5000:
+        raise BusinessError("Enter the number of cartons (1 to 5000)")
+    invs.sort(key=lambda i: (i.invoice_date, i.id))
+    lead = invs[0]
+    g = CaseGroup(customer_id=lead.customer_id, lead_invoice_id=lead.id, cartons=count, created_by_id=user.id)
+    db.add(g)
+    db.flush()
+    for inv in invs:
+        inv.case_group_id = g.id
+    training = _training()
+    first = next_sequence_block(db, "CASE:TRAINING" if training else "CASE:LIVE", count)
+    cartons = [DispatchCase(case_code=make_code(first + k - 1, training=training), invoice_id=lead.id, slip_id=None,
+                            label_first=True, group_id=g.id, seq_in_invoice=k, seq_in_consignment=k,
+                            consignment_total=count) for k in range(1, count + 1)]
+    db.add_all(cartons)
+    db.flush()
+    nos = [i.invoice_no for i in invs]
+    audit.log(db, user, "INVOICES_CLUBBED", MODULE, record_type="CaseGroup", record_id=g.id, ref=", ".join(nos)[:200],
+              details={"invoices": nos, "cartons": count, "first": cartons[0].case_code, "last": cartons[-1].case_code,
+                       "customer": lead.customer.code})
+    return g
+
+
+def unclub(db: Session, user: User, g: CaseGroup, reason: str | None = None) -> int:
+    """Break a club before any gate pass: its cartons become VOID and the invoices can be labelled again on their own."""
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to print case labels")
+    if g.voided_at is not None:
+        raise BusinessError("This club is already undone")
+    invs = group_invoices(db, g)
+    on_slip = db.scalar(select(func.count()).select_from(DispatchCase).where(
+        DispatchCase.group_id == g.id, DispatchCase.slip_id.is_not(None), DispatchCase.status != CaseStatus.VOID))
+    if on_slip or any(i.dispatch_slip_id for i in invs):
+        raise BusinessError("These invoices are already on a gatepass - they can no longer be un-clubbed")
+    n = _void(db, select(DispatchCase).where(DispatchCase.group_id == g.id))
+    g.voided_at = utcnow()
+    for inv in invs:
+        inv.case_group_id = None
+    db.flush()
+    audit.log(db, user, "INVOICES_UNCLUBBED", MODULE, record_type="CaseGroup", record_id=g.id,
+              ref=", ".join(i.invoice_no for i in invs)[:200], reason=reason,
+              details={"invoices": [i.invoice_no for i in invs], "cartons_voided": n})
+    return n
+
+
 def record_invoice_print(db: Session, user: User, inv: Invoice, *, result: str, reason: str | None = None) -> int:
     """The label desk confirms what came out of the printer for one invoice's cartons (no gatepass yet)."""
     if result not in ("PRINTED", "FAILED"):
@@ -204,7 +313,9 @@ def record_invoice_print(db: Session, user: User, inv: Invoice, *, result: str, 
               MODULE, record_type="Invoice", record_id=inv.id, ref=inv.invoice_no, reason=reason,
               details={"batch": batch, "cases": len(cases), "result": result})
     if result == "PRINTED":
-        _audit_plain_print(db, user, [inv], "PLAIN_LABELS_REPRINTED" if reprint else "PLAIN_LABELS_PRINTED",
+        g = active_group(db, inv)
+        _audit_plain_print(db, user, group_invoices(db, g) if g else [inv],
+                           "PLAIN_LABELS_REPRINTED" if reprint else "PLAIN_LABELS_PRINTED",
                            record_type="Invoice", record_id=inv.id)
     db.flush()
     return batch
@@ -373,17 +484,28 @@ def record_print(db: Session, user: User, slip: DispatchSlip, case_ids: list[int
     return batch
 
 
-def label_rows(db: Session, slip: DispatchSlip, cases: list[DispatchCase]) -> list[dict]:
-    """Everything printed on one label, from the stored case + gatepass line (never recomputed)."""
+def label_rows(db: Session, slip: DispatchSlip | None, cases: list[DispatchCase]) -> list[dict]:
+    """Everything printed on one label, from the stored case + gatepass line (never recomputed). A carton of a club
+    (v1.9) shows every invoice number of the club (`inv_text`) and is Plain if any invoice of the club is Plain."""
     inv_cache: dict[int, Invoice] = {}
     plain: dict[int, bool] = {}
+    club: dict[int, tuple[str, bool, str]] = {}
     rows = []
     for c in cases:
         inv = inv_cache.get(c.invoice_id) or db.get(Invoice, c.invoice_id)
         inv_cache[c.invoice_id] = inv
+        is_plain_row = plain[inv.id] if inv.id in plain else plain.setdefault(inv.id, is_plain(db, inv))
+        text, codes = inv.invoice_no, inv.company_codes
+        if c.group_id:
+            if c.group_id not in club:
+                members = group_invoices(db, db.get(CaseGroup, c.group_id)) or [inv]
+                club[c.group_id] = (invoice_numbers_text([m.invoice_no for m in members]),
+                                    any(is_plain(db, m) for m in members),
+                                    ", ".join(dict.fromkeys(m.company_codes for m in members)))
+            text, grp_plain, codes = club[c.group_id]
+            is_plain_row = is_plain_row or grp_plain
         rows.append({"case": c, "invoice": inv, "customer": inv.customer, "location": inv.location,
-                     "company": inv.company, "company_codes": inv.company_codes,
-                     "plain": plain[inv.id] if inv.id in plain else plain.setdefault(inv.id, is_plain(db, inv))})
+                     "company": inv.company, "company_codes": codes, "plain": is_plain_row, "inv_text": text})
     return rows
 
 

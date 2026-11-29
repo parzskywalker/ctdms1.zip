@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="crumbs"><a href="/gatepass">Gatepasses</a> › <a href="/gatepass/{{ slip.id }}">{{ slip.dispatch_no }}</a> › Add a late invoice</div>
+<div class="page-head">
+  <div><h1>Add a late invoice</h1><div class="sub">Another invoice of a customer already on gatepass <b>{{ slip.dispatch_no }}</b> turned up. Choose it, then say where its goods are: inside cartons that already exist, or in new cartons. Only before the goods leave the gate.</div></div>
+</div>
+{% if not open %}
+<div class="alert alert-warn">This gatepass is {{ 'void' if slip.is_void else 'already out of the gate' }} - the invoice needs its own gatepass.</div>
+{% else %}
+<form method="post" action="/gatepass/{{ slip.id }}/late" class="card stack" style="max-width:720px" data-enter-last="submit">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label>Invoice
+    <select name="invoice_id" required autofocus>
+      <option value="">Choose the late invoice</option>
+      {% for i in invoices %}<option value="{{ i.id }}">{{ i.invoice_no }} · {{ i.customer.name }} · {{ i.invoice_date|date }}{% if i.boxes %} · {{ i.boxes }} cartons{% endif %}</option>{% endfor %}
+    </select>
+  </label>
+  {% if not invoices %}<p class="small muted" style="margin:0">No open invoice without labels for the customers on this gatepass.</p>{% endif %}
+  <fieldset><legend>Where are its goods?</legend>
+    <label><input type="radio" name="how" value="existing" checked> Packed inside existing carton(s) - scan or type their code(s) (no new carton, no extra freight)</label>
+    <textarea name="codes" rows="2" placeholder="Carton codes, one per line or separated by spaces" style="width:100%" data-enter-skip></textarea>
+    <label><input type="radio" name="how" value="new"> In its own new cartons - how many? <input type="number" name="count" min="1" max="5000" style="width:90px"></label>
+  </fieldset>
+  <div class="row" style="gap:8px"><button class="btn btn-primary" type="submit">Add to gatepass</button><a class="btn" href="/gatepass/{{ slip.id }}">Back</a></div>
+</form>
+{% endif %}
+{% endblock %}

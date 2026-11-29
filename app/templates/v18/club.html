@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Club invoices</h1><div class="sub">These invoices of one customer are packed in the same cartons. Type how many cartons there are and press <kbd>Enter</kbd>: every label shows all the invoice numbers, and the invoices travel together.</div></div>
+</div>
+<div class="card">
+  <table class="data compact" style="margin-bottom:12px">
+    <thead><tr><th>Invoice</th><th>Customer</th><th>Companies</th><th class="num">Invoice cartons</th></tr></thead>
+    <tbody>{% for i in invs %}<tr><td class="nowrap"><b>{{ i.invoice_no }}</b></td><td>{{ i.customer.name }}</td><td>{{ i.company_codes }}</td><td class="num">{{ i.boxes if i.boxes is not none else '—' }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <form method="post" action="/labels-desk/club/make" class="row" style="gap:8px" data-enter-last="submit">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="ids" value="{{ ids|join(',') }}">
+    <label>Cartons for the whole group <input type="number" name="count" min="1" max="5000" value="{{ default }}" required autofocus style="width:90px"></label>
+    <button class="btn btn-primary" type="submit">Make the labels</button>
+    <a class="btn" href="/labels-desk">Back</a>
+  </form>
+</div>
+{% endblock %}
