@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0 (in progress)
+
+- Step 4: Change garage within 24 h, Correct invoice. Depot Manager (or Administrator) can change the garage of a Garage Pawati (same number, rate = new garage's or the old one, reason only after 24 h from gate-out; refused once an LR is entered or the bill is approved) and correct an invoice number / customer / date with a reason (Administrator only after dispatch); gate pass and Pawati snapshots are refreshed and Reprint links offered. No migration.
+
 ## v1.8.0 (pilot release, branch `claude/v1.8-load-planning`) — labels first, phone gate check, cloud server
 
 **v1.8.10 — Labels to Print in two parts, Print all, 100 x 100 mm stickers, Pawati clean-up (owner, 26 Nov).** Labels to Print now has **1 · Labels left to print** with a **Print all** button (F8: every invoice at its own carton count, one print run, one Y to confirm) and **2 · Labels already printed** (not on a gate pass yet) with a **Reprint** button. A case-label reprint no longer asks for a reason (still needs the reprint permission and is logged and audited). Case labels are laid out for **100 x 100 mm** stickers (bigger text, barcode across the label); the label height setting moves from the old 50 mm default to 100 mm (migration 0022). Garage Pawati: the Tulsyan logo sits above the name instead of over it, the invoice amount is no longer printed, and the freight shows its working (cartons x rate = freight).

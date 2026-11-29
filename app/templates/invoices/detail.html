@@ -11,7 +11,7 @@
   <div>
     <h1>Invoice {{ inv.invoice_no }} {{ badge(inv.status) }}</h1>
     <div class="idcodes">
-      <div><small>Original ERP invoice number</small><b class="mono">{{ inv.invoice_no }}</b> <span class="tag">as received from {{ inv.source_erp.code if inv.source_erp else 'entry' }} · never changed</span></div>
+      <div><small>Original ERP invoice number</small><b class="mono">{{ inv.invoice_no }}</b> <span class="tag">as received from {{ inv.source_erp.code if inv.source_erp else 'entry' }} · {{ 'corrected - see History' if corrected else 'never changed' }}</span></div>
       <div><small>Invoice Recognition Code</small>{% if inv.recognition_code %}<b class="mono">{{ inv.recognition_code }}</b>{% elif inv.recognition_note %}<span class="pos">{{ inv.recognition_note }}</span>{% else %}<span class="muted">not used</span>{% endif %}</div>
     </div>
     <div class="sub">{{ inv.central_id }} · {{ inv.invoice_date|date }} · FY {{ inv.fiscal_year }} · source {{ inv.source_erp.name if inv.source_erp else '—' }}{% if inv.source_invoice_id %} (doc {{ inv.source_invoice_id }}){% endif %}</div>
@@ -21,6 +21,24 @@
     <a class="btn" href="/invoices" data-key="Esc">Register</a>
   </div>
 </div>
+
+{% if reprint and (reprint.labels or reprint.gatepass) %}
+<div class="alert alert-warn"><b>Invoice corrected.</b> The labels and the gate pass may already be printed with the old values - print them again.
+  {% if reprint.labels %}<a class="btn btn-sm" href="{{ reprint.labels }}" target="_blank">Reprint labels</a>{% endif %}
+  {% if reprint.gatepass %}<a class="btn btn-sm" href="{{ reprint.gatepass }}">Reprint gate pass</a>{% endif %}</div>
+{% endif %}
+{% if can_correct and inv.status != 'CANCELLED' %}
+<details class="card" style="margin-bottom:14px"><summary><b>Correct invoice</b> <span class="muted small">typing mistake in the number, customer or date</span></summary>
+  <form method="post" action="/invoices/{{ inv.id }}/correct" class="form-grid" style="margin-top:8px">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div><label>Invoice number</label><input type="text" name="invoice_no" value="{{ inv.invoice_no }}" required maxlength="50"></div>
+    <div><label>Customer</label><select name="customer_id">{% for c in customers %}<option value="{{ c.id }}" {% if c.id == inv.customer_id %}selected{% endif %}>{{ c.name }} ({{ c.code }})</option>{% endfor %}</select></div>
+    <div><label>Invoice date</label><input type="date" name="invoice_date" value="{{ inv.invoice_date.isoformat() }}" required></div>
+    <div class="full"><label>Reason <span class="req">*</span></label><input type="text" name="reason" required minlength="5" placeholder="e.g. Typed 288 instead of 289"></div>
+    <div class="full"><button class="btn btn-primary" type="submit" data-confirm="Correct invoice {{ inv.invoice_no }}? Every change is audited.">Correct invoice</button></div>
+  </form>
+</details>
+{% endif %}
 
 {% if inv.exception_reason and inv.status in ['RATE_MISSING','EXCEPTION'] %}
 <div class="alert alert-{{ 'error' if inv.status == 'RATE_MISSING' else 'warn' }}"><b>{{ inv.status|status_label }}:</b> {{ inv.exception_reason }}

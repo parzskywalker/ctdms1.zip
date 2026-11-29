@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import CFA, DispatchAllocation, DispatchSlip, GaragePawati, LRBook, PawatiPrintLog, PawatiStatus, Transporter, User
 from app.security.auth import csrf_protect, require
+from app.services import correction_service as crs
 from app.services import lr_book_service as lrb
 from app.services import pawati_service as pws
 from app.services.errors import BusinessError
 from app.services.scope import apply_slip_scope
 from app.services.utils import parse_date, safe_int
 from app.web.gatepass_routes import _slip
-from app.web.templating import flash, get_form, redirect, render, templates
+from app.web.templating import flash, get_form, redirect, render, safe_path, templates
 
 router = APIRouter(dependencies=[Depends(csrf_protect)], include_in_schema=False)
 
@@ -52,7 +53,7 @@ def register(request: Request, db: Session = Depends(get_db), user: User = Depen
         stmt = stmt.where(GaragePawati.bill_nos.ilike(f"%{q}%"))
     rows = list(db.scalars(stmt.order_by(GaragePawati.id.desc()).limit(200)))
     return render(request, "pawati/list.html", {
-        "title": "Garage Pawati", "rows": rows, "state": state, "q": q, "tid": tid,
+        "title": "Garage Pawati", "rows": rows, "reason_needed": crs.reason_needed, "state": state, "q": q, "tid": tid,
         "transporters": list(db.scalars(select(Transporter).order_by(Transporter.name)))})
 
 
@@ -88,6 +89,18 @@ def receive(pid: int, request: Request, note: str = Form(""), db: Session = Depe
     db.commit()
     flash(request, f"Pawati {p.pawati_no}: receipt by {p.transporter.name} recorded.", "success")
     return redirect("/pawati")
+
+
+@router.post("/pawati/{pid:int}/change-garage")
+def change_garage(pid: int, request: Request, transporter_id: str = Form(""), rate_choice: str = Form("NEW"),
+                  rate: str = Form(""), reason: str = Form(""), back: str = Form(""), db: Session = Depends(get_db),
+                  user: User = Depends(require("dispatch.view"))):
+    p = _pawati(db, user, pid)
+    old = p.transporter.name
+    crs.change_garage(db, user, p, safe_int(transporter_id) or 0, rate_choice, rate, reason)
+    db.commit()
+    flash(request, f"Pawati {p.pawati_no}: garage changed from {old} to {p.transporter.name}. Audited.", "success")
+    return redirect(safe_path(back, f"/gatepass/{p.slip_id}"))
 
 
 @router.post("/pawati/{pid:int}/cancel")

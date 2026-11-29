@@ -17,6 +17,7 @@ from app.models import (
 )
 from app.security.auth import csrf_protect, require
 from app.services import case_service as cs
+from app.services import correction_service as crs
 from app.services import pawati_service as pws
 from app.services import dispatch_service as ds
 from app.services import local_auto_service as las
@@ -351,6 +352,9 @@ def detail(slip_id: int, request: Request, db: Session = Depends(get_db), user: 
     cases = cs.cases_of(db, slip, include_void=True) if slip.case_control == "REQUIRED" else []
     return render(request, "gatepass/detail.html", {
         "pawatis": pws.active(db, slip) if pws.applies(slip) else [],
+        "all_transporters": list(db.scalars(select(Transporter).where(Transporter.is_active.is_(True))
+                                            .order_by(Transporter.name))) if pws.applies(slip) else [],
+        "reason_needed": crs.reason_needed(slip),
         "labels_pending": cs.labels_pending(db, slip),
         "gate_prog": cs.progress(db, slip) if slip.case_control == "REQUIRED" else None,
         "cases": cases, "case_counts": cs.counts(db, slip) if cases else {},

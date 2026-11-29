@@ -12,6 +12,7 @@ from app.models import (
     TransporterBill, TransporterBillLine, User,
 )
 from app.security.auth import PermissionDenied, csrf_protect, require
+from app.services import correction_service as crs
 from app.services import customer_area_service as cas
 from app.services import invoice_service
 from app.services import settings_service as cfg
@@ -19,7 +20,8 @@ from app.services.dispatch_service import actions_for
 from app.services.freight_engine import find_rate
 from app.services.reports import Filters, filtered_invoices
 from app.services.scope import apply_invoice_scope, can_see_invoice
-from app.services.utils import safe_int
+from app.services.errors import BusinessError
+from app.services.utils import parse_date, safe_int
 from app.web.templating import filter_options, flash, get_form, redirect, render, safe_path
 
 router = APIRouter(dependencies=[Depends(csrf_protect)], include_in_schema=False)
@@ -85,7 +87,14 @@ def detail(invoice_id: int, request: Request, db: Session = Depends(get_db),
     current = find_rate(db, company_id=inv.company_id, cfa_id=inv.cfa_id, customer_id=inv.customer_id,
                         location_id=inv.location_id, on_date=inv.invoice_date)
     dlocs = cas.delivery_locations(db, inv.customer)
+    can_correct = crs.can_correct_invoice(user, inv)
+    from app.models import Customer
+    from app.services.scope import customer_visible
     return render(request, "invoices/detail.html", {
+        "can_correct": can_correct, "corrected": any(h.action == "INVOICE_CORRECTED" for h in history),
+        "customers": [c for c in db.scalars(select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.name))
+                      if customer_visible(user, c.id, c.party_type)] if can_correct else [],
+        "reprint": crs.reprint_links(db, inv) if request.query_params.get("corrected") else None,
         "dlocs": dlocs, "area_choices": list(db.scalars(select(Location).where(Location.is_active.is_(True))
                                                         .order_by(Location.name)))
         if inv.exception_code == ExceptionCode.AREA_MISMATCH else [],
@@ -105,6 +114,23 @@ def set_area(invoice_id: int, request: Request, delivery_id: str = Form(""), loc
     db.commit()
     flash(request, f"Delivery location set to {inv.location.name}. Audited.", "success")
     return redirect(safe_path(back, f"/invoices/{inv.id}"))
+
+
+@router.post("/invoices/{invoice_id:int}/correct")
+def correct(invoice_id: int, request: Request, invoice_no: str = Form(""), customer_id: str = Form(""),
+            invoice_date: str = Form(""), reason: str = Form(""), db: Session = Depends(get_db),
+            user: User = Depends(require("invoice.view"))):
+    """Fix a typing mistake in the invoice number, customer or date (Depot Manager; Administrator once dispatched)."""
+    inv = get_invoice(db, user, invoice_id)
+    try:
+        d = parse_date(invoice_date) if invoice_date else None
+    except ValueError as e:
+        raise BusinessError(f"Invoice date: {e}") from e
+    changed = crs.correct_invoice(db, user, inv, invoice_no=invoice_no, customer_id=safe_int(customer_id) or None,
+                                  invoice_date=d, reason=reason)
+    db.commit()
+    flash(request, "Invoice corrected (" + ", ".join(c.replace("_", " ") for c in changed) + "). Audited.", "success")
+    return redirect(f"/invoices/{inv.id}?corrected=1")
 
 
 @router.post("/invoices/{invoice_id:int}/override")
