@@ -4,6 +4,8 @@
   <div><h1>Labels to Print</h1><div class="sub">Step 2 of dispatch: confirm the carton count and print one label per carton, then stick them. Type the count and press <kbd>Enter</kbd>. <kbd>Tab</kbd> moves to the next invoice.</div></div>
 </div>
 
+<form id="plain-form" method="post" action="/labels-desk/plain" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
+<form id="tick-form" method="post" action="/labels-desk/plain" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
 <div class="card flush">
   <div class="card-head"><h3>1 · Labels left to print <span class="tag">{{ rows|length }}</span></h3>
     {% if n_all %}<form method="post" action="/labels-desk/print-all" style="margin:0">
@@ -11,15 +13,22 @@
       <button class="btn btn-primary" type="submit" data-key="F8">Print all ({{ n_all }} invoices)</button>
     </form>{% endif %}
   </div>
+  <div class="row" style="margin:0 16px 8px;gap:6px">
+    <button class="btn btn-sm" type="submit" form="tick-form" name="plain" value="1">Make ticked Plain</button>
+    <button class="btn btn-sm" type="submit" form="tick-form" name="plain" value="0">Make ticked Tulsyan</button>
+    <span class="small muted">Plain labels have no Tulsyan name and logo. Tick with Space; in a count box press <kbd>P</kbd> to switch that invoice.</span>
+  </div>
   {% if n_all %}<p class="small muted" style="margin:0 16px 8px">Print all uses each invoice's own carton count. An invoice whose count differs: type the count in its row instead.</p>{% endif %}
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>Invoice</th><th>Customer</th><th>Area</th><th>Companies</th><th class="num">Invoice cartons</th><th>Cartons to label</th><th>Status</th></tr></thead>
+    <thead><tr><th></th><th>Invoice</th><th>Customer</th><th>Area</th><th>Companies</th><th>Labels</th><th class="num">Invoice cartons</th><th>Cartons to label</th><th>Status</th></tr></thead>
     <tbody>
     {% for i in rows %}{% set st = state.get(i.id) %}
       <tr>
+        <td><input type="checkbox" name="ids" value="{{ i.id }}" form="tick-form" aria-label="Tick {{ i.invoice_no }}"></td>
         <td class="nowrap"><b>{{ i.invoice_no }}</b><div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
+        <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" data-plain-toggle title="Switch Tulsyan / Plain">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
         <td class="num">{{ i.boxes if i.boxes is not none else '—' }}</td>
         <td>
         {% if st %}
@@ -36,7 +45,7 @@
         <td>{{ 'labels printed, not confirmed' if st else 'no labels yet' }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="empty">Every open invoice has its labels. They are now in <a href="/ready-to-load">Ready to Load</a>.</td></tr>
+      <tr><td colspan="9" class="empty">Every open invoice has its labels. They are now in <a href="/ready-to-load">Ready to Load</a>.</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -45,23 +54,43 @@
 <p class="small muted">A count different from the invoice is an exception: only the Depot Manager can confirm it, with a reason. It is listed on the gatepass, signed there by the Depot Manager and photographed at the gate.</p>
 
 <div class="card flush">
-  <div class="card-head"><h3>2 · Labels already printed <span class="tag">{{ done|length }}</span></h3><span class="muted small">Not on a gate pass yet. A torn or lost label: press Reprint (same codes, a reason is asked).</span></div>
+  <div class="card-head"><h3>2 · Labels already printed <span class="tag">{{ done|length + on_gp|length }}</span></h3><span class="muted small">Until the goods leave. A torn or lost label: press Reprint (same codes, no questions).</span></div>
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>Invoice</th><th>Customer</th><th>Area</th><th>Companies</th><th class="num">Cartons labelled</th><th></th></tr></thead>
+    <thead><tr><th>Invoice</th><th>Customer</th><th>Area</th><th>Companies</th><th>Labels</th><th class="num">Cartons labelled</th><th></th></tr></thead>
     <tbody>
     {% for i in done %}
       <tr>
         <td class="nowrap"><b>{{ i.invoice_no }}</b><div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
+        <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" title="Switch Tulsyan / Plain (reprint after switching)">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
         <td class="num">{{ state[i.id].total }}</td>
         <td>{% if can_reprint %}<a class="btn btn-sm" href="/labels-desk/{{ i.id }}/print">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}</td>
       </tr>
-    {% else %}
-      <tr><td colspan="6" class="empty">No printed labels waiting for a vehicle.</td></tr>
     {% endfor %}
+    {% for g in on_gp %}{% set i = g.inv %}
+      <tr>
+        <td class="nowrap"><b>{{ i.invoice_no }}</b><div class="small muted">gate pass {{ g.slip.dispatch_no }}</div></td>
+        <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
+        <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" title="Switch Tulsyan / Plain (reprint after switching)">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
+        <td class="num">{{ g.n }}</td>
+        <td>{% if can_reprint %}<a class="btn btn-sm" href="/gatepass/{{ g.slip.id }}/labels?show=all&from={{ g.lo }}&to={{ g.hi }}">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    {% if not done and not on_gp %}
+      <tr><td colspan="7" class="empty">No printed labels waiting to leave.</td></tr>
+    {% endif %}
     </tbody>
   </table>
   </div>
 </div>
 {% endblock %}
+{% block scripts %}<script>
+  // P in a carton-count box switches that invoice between Tulsyan and Plain labels
+  document.addEventListener('keydown', (e) => {
+    if ((e.key === 'p' || e.key === 'P') && e.target.name === 'count') {
+      const b = e.target.closest('tr').querySelector('[data-plain-toggle]');
+      if (b) { e.preventDefault(); b.click(); }
+    }
+  });
+</script>{% endblock %}

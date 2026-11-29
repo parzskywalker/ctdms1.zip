@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.0 (in progress)
+- Step 1: Plain labels (no Tulsyan name and logo) per invoice on Labels to Print (button or P, tick + Make ticked Plain) and an optional Settings rule (company code + invoice number start, empty by default); kept apart only in the audit log (module "Plain labels"). Labels can be reprinted until the goods leave (invoices on a gate pass not yet out, same codes, no questions). Garage Pawati: no company line, no signature boxes, 8 mm tear gap with a dashed line between the 4 slips; the firm line can no longer be squeezed out.
+
 ## v1.8.0 (pilot release, branch `claude/v1.8-load-planning`) — labels first, phone gate check, cloud server
 
 **v1.8.10 — Labels to Print in two parts, Print all, 100 x 100 mm stickers, Pawati clean-up (owner, 26 Nov).** Labels to Print now has **1 · Labels left to print** with a **Print all** button (F8: every invoice at its own carton count, one print run, one Y to confirm) and **2 · Labels already printed** (not on a gate pass yet) with a **Reprint** button. A case-label reprint no longer asks for a reason (still needs the reprint permission and is logged and audited). Case labels are laid out for **100 x 100 mm** stickers (bigger text, barcode across the label); the label height setting moves from the old 50 mm default to 100 mm (migration 0022). Garage Pawati: the Tulsyan logo sits above the name instead of over it, the invoice amount is no longer printed, and the freight shows its working (cartons x rate = freight).

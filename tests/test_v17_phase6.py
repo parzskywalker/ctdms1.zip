@@ -123,7 +123,7 @@ def test_pawati_must_be_printed_before_the_auto_leaves_and_receipt_rules(db, wor
     assert db.get(DispatchSlip, sid).gate_out_at is None and "Garage Pawati not printed" in admin.get(f"/gatepass/gate?code={db.get(DispatchSlip, sid).dispatch_no}").text
     # print: the sheet carries the slips of the owner's design
     page = admin.post("/pawati/print", data={"ids": [str(ps[0].id)]}).text
-    assert page.count('class="slip"') == 1 and "GARAGE PAWATI" in page and "Receiver's signature" in page
+    assert page.count('class="slip"') == 1 and "GARAGE PAWATI" in page and "Receiver's signature" not in page  # v1.9: no signature boxes
     assert f"No. {ps[0].pawati_no}" in page and "P3 Transport" in page
     # v1.9: no invoice amount on the slip; the freight shows how it was worked out; the logo sits above the name
     assert ">Amount<" not in page and ">Freight<" in page and ("carton" in page.split(">Freight<")[1].split("</tr>")[0])

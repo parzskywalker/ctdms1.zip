@@ -9,8 +9,11 @@
   .bar { padding: 8px 12px; background: #f1f5f9; font-size: 13px; }
   .bar button { font-size: 13px; padding: 5px 12px; cursor: pointer; }
   @page { size: A4; margin: 6mm; }
-  .sheet { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 138mm; gap: 0; page-break-after: always; }
-  .slip { border: 1px solid #333; padding: 4mm; background: #fff; display: flex; flex-direction: column; gap: 2mm; overflow: hidden; }
+  /* v1.9: 4 per A4 with an 8 mm gap and a dashed tear line in the middle of it */
+  .sheet { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 134mm; gap: 8mm; page-break-after: always; }
+  .slip { border: 1px solid #333; padding: 4mm; background: #fff; display: flex; flex-direction: column; gap: 2mm; overflow: hidden;
+          outline: 1px dashed #888; outline-offset: 4mm; }
+  .slip > * { flex-shrink: 0; }  /* the firm line can never be squeezed out by a 2-line name */
   .logo { text-align: center; line-height: 0; } .logo img { height: 9mm; width: auto; max-width: 60%; }  /* v1.9: above the name, never over it */
   .firm { text-align: center; font-weight: 800; font-size: 12pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .calc { font-size: 8.5pt; font-weight: 400; color: #333; }
@@ -40,7 +43,6 @@
     {% if wm %}<div class="trn">TRAINING - NOT VALID</div>{% endif %}
     {% if s.logo %}<div class="logo"><img src="{{ s.logo }}" alt=""></div>{% endif %}<div class="firm">{{ s.firm }}</div>
     <div class="addr">{{ s.depot }}{% if s.depot_address %} · {{ s.depot_address }}{% endif %}{% if s.depot_phone %}<br>Ph: {{ s.depot_phone }}{% endif %}</div>
-    <div class="co">{{ s.company }}</div>
     <div class="title">GARAGE PAWATI</div>
     <div class="no"><span>No. {{ p.pawati_no }}</span><span>Date: {{ s.date }}</span></div><div style="height:9mm">{{ ("PW%d" % p.id)|barcode_svg }}</div><div style="font:8pt monospace;text-align:center">PW{{ p.id }}</div>
     {% if p.print_count > 1 %}<div class="dup">DUPLICATE · reprint #{{ p.print_count - 1 }}</div>{% endif %}
@@ -52,8 +54,7 @@
       <tr><td class="k">Freight</td><td><span class="big">₹ {{ '{:,.2f}'.format(p.freight) }}</span>
         {% for n, rate, fr in calcs.get(p.id, []) %}<div class="calc">{% if rate is not none %}{{ n }} carton{{ 's' if n != 1 }} × ₹ {{ '{:,.2f}'.format(rate) }} = ₹ {{ '{:,.2f}'.format(fr) }}{% else %}{{ n }} carton{{ 's' if n != 1 }}: ₹ {{ '{:,.2f}'.format(fr) }} (share of the trip){% endif %}</div>{% endfor %}</td></tr>
     </table>
-    <div class="sign"><div>Receiver's signature</div><div>For {{ s.firm }}</div></div>
-    <div class="foot">Gatepass {{ s.gatepass }}{% if s.auto %} · auto {{ s.auto }} {{ s.vehicle }}{% endif %}</div>
+    <div class="foot" style="margin-top:auto">Gatepass {{ s.gatepass }}{% if s.auto %} · auto {{ s.auto }} {{ s.vehicle }}{% endif %}</div>
   </div>
   {% endfor %}
 </div>

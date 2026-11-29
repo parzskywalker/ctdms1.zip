@@ -49,8 +49,8 @@
   {% if 'module' in show %}
   <div class="f"><label>Module</label>
     <select name="module"><option value="">All</option>
-      {% for m in ['DISPATCH','INVOICE','OVERRIDE','FREIGHT_RATE','IMPORT','RECONCILIATION','MASTER','ERP_MAPPING','INTEGRATION','SECURITY','ADMIN'] %}
-        <option value="{{ m }}" {% if f.module == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      {% for m in ['DISPATCH','INVOICE','OVERRIDE','FREIGHT_RATE','IMPORT','RECONCILIATION','MASTER','ERP_MAPPING','INTEGRATION','SECURITY','ADMIN','CASE','PLAIN_LABELS'] %}
+        <option value="{{ m }}" {% if f.module == m %}selected{% endif %}>{{ 'Plain labels' if m == 'PLAIN_LABELS' else m }}</option>{% endfor %}
     </select></div>
   {% endif %}
   {% if 'q' in show %}<div class="f wide"><label>Search</label><input type="search" name="q" value="{{ f.q or '' }}" placeholder="Reference, user, action…"></div>{% endif %}
