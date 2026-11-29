@@ -194,6 +194,7 @@ class PlannedLine:
     rate_id: int | None = None   # v1.7: the transporter-rate row that priced the line
     note: dict | None = None     # v1.7: how the freight was found (stored on the gatepass line)
     allocs: list = field(default_factory=list)  # v1.7: receiving transporters of this line (PlannedAlloc)
+    grouped: bool = False        # v1.9: invoice of a club (shared cartons): the lead carries all cartons, the rest 0
 
 
 def _alloc(total: Decimal, weights: list[int]) -> list[Decimal]:
@@ -237,7 +238,7 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
     tr = db.get(Transporter, req.transporter_id) if req.transporter_id else None
     auto = db.get(OutsideAuto, req.outside_auto_id) if req.outside_auto_id else None
     local_path = mode == DispatchMode.TRANSPORTER and req.pickup_mode == PickupMode.OUTSIDE_AUTO
-    covered = bool(req.receivers) and all(i.id in req.receivers for i in invs)
+    covered = bool(req.receivers) and all(i.id in req.receivers or cs.is_member(db, i) for i in invs)
     if req.receivers and not local_path:
         problems.append("Several receiving transporters are only possible when a local auto takes the goods to them")
     if mode == DispatchMode.TRANSPORTER and not local_path:
@@ -333,13 +334,35 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
         if inv.exception_code in (ExceptionCode.AREA_AMBIGUOUS, ExceptionCode.AREA_MISMATCH):
             problems.append(f"{tag}: {inv.exception_reason or ExceptionCode.LABELS[inv.exception_code]} "
                             "- choose the delivery location on the invoice first")
+        club = cs.active_group(db, inv)
+        if club is not None:  # v1.9: a club moves as one - all its invoices on this gatepass, cartons counted once
+            missing = [m.invoice_no for m in cs.group_invoices(db, club) if m.id not in {i.id for i in invs}
+                       and m.status != S.CANCELLED]
+            if missing:
+                problems.append(f"{tag}: clubbed with {', '.join(missing)} - they share cartons and must go on the same "
+                                "gatepass")
+                continue
+            if club.lead_invoice_id != inv.id:  # rides along: no cartons, no freight of its own
+                planned.append(PlannedLine(inv, 0, None, ZERO, RateLevel.MANUAL,
+                                           note={"source": "CLUB", "cases": 0, "note": "cartons counted on the club's "
+                                                 "first invoice"}, grouped=True))
+                continue
         raw = (req.cases or {}).get(inv.id)
         try:
             cases = parse_int(raw) if raw not in (None, "") else inv.boxes
         except ValueError:
             problems.append(f"{tag}: cases must be a whole number")
             continue
-        if labels_first:  # v1.8: the cartons labelled at the label desk are the count
+        if club is not None:
+            live = cs.label_first_cartons(db, inv.id)
+            cases = len(live)
+            if not live:
+                problems.append(f"{tag}: the club's labels are not printed yet - print them at Labels to Print first")
+                continue
+            pend = sum(1 for c in live if c.status == CaseStatus.LABEL_PENDING)
+            if pend:
+                problems.append(f"{tag}: {pend} label(s) not confirmed as printed - confirm them at Labels to Print")
+        elif labels_first:  # v1.8: the cartons labelled at the label desk are the count
             live = cs.label_first_cartons(db, inv.id)
             if live:
                 cases = len(live)
@@ -356,7 +379,7 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
         if cases > 5000:
             problems.append(f"{tag}: {cases} cases looks wrong")
             continue
-        if inv.boxes and cases != inv.boxes and not (user and user.can("override.direct")):
+        if inv.boxes and cases != inv.boxes and club is None and not (user and user.can("override.direct")):
             problems.append(f"{tag}: {cases} cases entered but the invoice says {inv.boxes}. Request a box change "
                             "(approval) first, or ask a checker to make the gatepass.")
         if d < inv.invoice_date:
@@ -385,7 +408,7 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
                 problems.append(f"{tag}: {inv.exception_reason or 'freight not calculated'}")
                 continue
             rate = inv.rate_per_box
-            freight = inv.freight_amount if cases == inv.boxes else \
+            freight = inv.freight_amount if cases == inv.boxes and club is None else \
                 money(Decimal(cases) * (inv.rate_per_box or ZERO))
             level = inv.rate_level or RateLevel.MANUAL
             note = {"source": "COMPANY_CARD" if inv.freight_basis not in ("MANUAL_RATE", "MANUAL_AMOUNT") else inv.freight_basis,
@@ -433,7 +456,8 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
                                          "amount": str(a.freight)} for a in allocs]}
         if not allocs and mode in (DispatchMode.TRANSPORTER, DispatchMode.DIRECT) and tr:
             allocs = [PlannedAlloc(tr, cases, rate, freight, rate_id, note)]  # one receiver: the gatepass's transporter
-        planned.append(PlannedLine(inv, cases, rate, freight, level, rate_id=rate_id, note=note, allocs=allocs))
+        planned.append(PlannedLine(inv, cases, rate, freight, level, rate_id=rate_id, note=note, allocs=allocs,
+                                   grouped=club is not None))
 
     total_cases = sum(p.cases for p in planned)
     weights = [p.cases for p in planned]
@@ -452,6 +476,8 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
             auto_ch = trip or ZERO
         else:
             for p in planned:
+                if not p.cases:
+                    continue  # a club-mate: its cartons are counted (and charged) on the club's first invoice
                 br = las.box_rate(db, auto, location_id=p.inv.location_id, company_id=p.inv.company_id,
                                   cfa_id=p.inv.cfa_id, on=d)
                 if br.rate is None:
@@ -612,7 +638,7 @@ def create_gatepass(db: Session, user: User, invs: list[Invoice], req: GatepassR
     for p in planned:
         inv = p.inv
         old_status = inv.status
-        if inv.boxes != p.cases:
+        if inv.boxes != p.cases and not p.grouped:
             audit.log(db, user, "BOXES_ENTERED" if inv.boxes is None else "OVERRIDE_APPLIED", "OVERRIDE",
                       record_type="Invoice", record_id=inv.id, ref=inv.invoice_no, field="BOXES", old=inv.boxes,
                       new=p.cases, reason=f"Cases counted on gatepass {dispatch_no}")
@@ -633,6 +659,10 @@ def create_gatepass(db: Session, user: User, invs: list[Invoice], req: GatepassR
         inv.transporter_id = (max(p.allocs, key=lambda a: a.cases).transporter.id
                               if p.allocs and mode in (DispatchMode.TRANSPORTER, DispatchMode.DIRECT)
                               else slip.transporter_id)  # v1.7: the receiver with most cases when an invoice is split
+        if p.grouped and not p.cases:  # a club-mate rides in the lead's cartons: same receiving transporter
+            lead = next((q for q in planned if q.grouped and q.cases and q.inv.case_group_id == inv.case_group_id), None)
+            if lead is not None and lead.allocs and mode in (DispatchMode.TRANSPORTER, DispatchMode.DIRECT):
+                inv.transporter_id = max(lead.allocs, key=lambda a: a.cases).transporter.id
         inv.outside_auto_id = slip.outside_auto_id
         inv.dispatch_date = d
         inv.dispatch_time = t
@@ -760,8 +790,9 @@ def _print_slip(db: Session, user: User, slip: DispatchSlip, output: str, reason
         if not is_reprint:
             inv.first_printed_at = utcnow()
             inv.first_printed_by_id = user.id
-            if inv.status == S.SLIP_GENERATED:
-                inv.status = S.SLIP_PRINTED
+        if inv.status == S.SLIP_GENERATED:  # also on a reprint: a late invoice added after the first print
+            inv.status = S.SLIP_PRINTED
+            inv.first_printed_at = inv.first_printed_at or utcnow()
         audit.log(db, user, "SLIP_REPRINTED" if is_reprint else "SLIP_PRINTED", MODULE, record_type="Invoice",
                   record_id=inv.id, ref=inv.invoice_no, field="print_count", old=slip.print_count - 1,
                   new=slip.print_count, reason=reason, details={"dispatch_no": slip.dispatch_no, "output": output})

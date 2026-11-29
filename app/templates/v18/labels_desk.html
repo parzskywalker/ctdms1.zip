@@ -6,6 +6,7 @@
 
 <form id="plain-form" method="post" action="/labels-desk/plain" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
 <form id="tick-form" method="post" action="/labels-desk/plain" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
+<form id="unclub-form" method="post" action="/labels-desk/unclub" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
 <div class="card flush">
   <div class="card-head"><h3>1 · Labels left to print <span class="tag">{{ rows|length }}</span></h3>
     {% if n_all %}<form method="post" action="/labels-desk/print-all" style="margin:0">
@@ -16,6 +17,7 @@
   <div class="row" style="margin:0 16px 8px;gap:6px">
     <button class="btn btn-sm" type="submit" form="tick-form" name="plain" value="1">Make ticked Plain</button>
     <button class="btn btn-sm" type="submit" form="tick-form" name="plain" value="0">Make ticked Tulsyan</button>
+    <button class="btn btn-sm" type="submit" form="tick-form" formaction="/labels-desk/club" data-key="F7" title="Invoices of one customer packed in the same cartons">Club ticked</button>
     <span class="small muted">Plain labels have no Tulsyan name and logo. Tick with Space; in a count box press <kbd>P</kbd> to switch that invoice.</span>
   </div>
   {% if n_all %}<p class="small muted" style="margin:0 16px 8px">Print all uses each invoice's own carton count. An invoice whose count differs: type the count in its row instead.</p>{% endif %}
@@ -26,13 +28,14 @@
     {% for i in rows %}{% set st = state.get(i.id) %}
       <tr>
         <td><input type="checkbox" name="ids" value="{{ i.id }}" form="tick-form" aria-label="Tick {{ i.invoice_no }}"></td>
-        <td class="nowrap"><b>{{ i.invoice_no }}</b><div class="small muted">{{ i.invoice_date|date }}</div></td>
+        <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
         <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" data-plain-toggle title="Switch Tulsyan / Plain">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
         <td class="num">{{ i.boxes if i.boxes is not none else '—' }}</td>
         <td>
         {% if st %}
           <a class="btn btn-primary" href="/labels-desk/{{ i.id }}/print">Confirm {{ st.pending }} printed label(s)</a>
+          {% if clubs.get(i.id) %}<button class="btn btn-sm" type="submit" form="unclub-form" name="id" value="{{ clubs[i.id].id }}" data-confirm="Un-club these invoices? The club's carton labels become void.">Un-club</button>{% endif %}
         {% else %}
           <form method="post" action="/labels-desk/{{ i.id }}" class="row" style="margin:0;gap:6px" data-enter-last="submit">
             <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -61,16 +64,16 @@
     <tbody>
     {% for i in done %}
       <tr>
-        <td class="nowrap"><b>{{ i.invoice_no }}</b><div class="small muted">{{ i.invoice_date|date }}</div></td>
+        <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
         <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" title="Switch Tulsyan / Plain (reprint after switching)">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
         <td class="num">{{ state[i.id].total }}</td>
-        <td>{% if can_reprint %}<a class="btn btn-sm" href="/labels-desk/{{ i.id }}/print">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}</td>
+        <td>{% if can_reprint %}<a class="btn btn-sm" href="/labels-desk/{{ i.id }}/print">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}{% if clubs.get(i.id) %} <button class="btn btn-sm" type="submit" form="unclub-form" name="id" value="{{ clubs[i.id].id }}" data-confirm="Un-club these invoices? The club's carton labels become void.">Un-club</button>{% endif %}</td>
       </tr>
     {% endfor %}
     {% for g in on_gp %}{% set i = g.inv %}
       <tr>
-        <td class="nowrap"><b>{{ i.invoice_no }}</b><div class="small muted">gate pass {{ g.slip.dispatch_no }}</div></td>
+        <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">gate pass {{ g.slip.dispatch_no }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
         <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" title="Switch Tulsyan / Plain (reprint after switching)">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
         <td class="num">{{ g.n }}</td>

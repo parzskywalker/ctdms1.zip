@@ -202,14 +202,15 @@
     }
     const tr = document.createElement('tr');
     tr.dataset.id = inv.id;
-    const c = cases || inv.cases || '';
-    tr.innerHTML = `<td class="nowrap"><b>${esc(inv.invoice_no)}</b><input type="hidden" name="ids" value="${inv.id}"><div class="small muted">${esc(inv.date)}</div>${inv.rcode ? `<div class="small mono muted" title="Invoice Recognition Code">${esc(inv.rcode)}</div>` : ''}</td>
+    const member = inv.club_role === 'member';  // v1.9: clubbed invoices share the cartons of the club's first invoice
+    const c = member ? 0 : (cases || inv.cases || '');
+    tr.innerHTML = `<td class="nowrap"><b>${esc(inv.invoice_no)}</b>${inv.club_role ? ' <span class="tag">club</span>' : ''}<input type="hidden" name="ids" value="${inv.id}"><div class="small muted">${esc(inv.date)}</div>${inv.rcode ? `<div class="small mono muted" title="Invoice Recognition Code">${esc(inv.rcode)}</div>` : ''}</td>
       <td>${esc(inv.customer)} <span class="small muted">${esc(inv.type)}</span></td><td>${esc(inv.location)}</td><td>${esc(inv.company_label || inv.company)}</td>
       <td class="recv-cell" hidden><select class="rv1" aria-label="Receiving transporter for ${esc(inv.invoice_no)}"></select>
         <div class="rv2box" hidden style="margin-top:3px"><select class="rv2" aria-label="Second receiving transporter"></select> <input type="number" class="rvn" min="1" style="width:60px" placeholder="cases" aria-label="Cases for the second transporter"></div>
         <a href="#" class="small rv-split">split</a><input type="hidden" name="recv_${inv.id}" class="rvval" disabled></td>
       <td class="num">${fmt(inv.amount)}</td>
-      <td class="num"><input type="number" class="cases-in" min="1" step="1" name="cases_${inv.id}" value="${esc(c)}" aria-label="Cases for ${esc(inv.invoice_no)}" required></td>
+      <td class="num"><input type="number" class="cases-in" min="${member ? 0 : 1}" step="1" name="cases_${inv.id}" value="${esc(c)}" aria-label="Cases for ${esc(inv.invoice_no)}"${member ? ' readonly title="Cartons are counted on the first invoice of the club"' : ' required'}></td>
       <td class="num" data-rate></td><td class="num" data-charge></td>
       <td><button class="btn btn-sm btn-ghost" type="button" data-remove aria-label="Remove ${esc(inv.invoice_no)}">✕</button></td>`;
     tbody.appendChild(tr);
@@ -362,6 +363,7 @@
     rows.forEach(({inv, tr}) => {
       const c = parseInt(tr.querySelector('.cases-in').value, 10) || 0;
       cases += c;
+      if (inv.club_role === 'member') { tr._rate = 0; tr._cases = 0; return; }
       let rate = null;
       if (m === 'SELF') rate = 0;
       else if (m === 'OUTSIDE_AUTO') { rate = meth === 'PER_CASE' ? boxRate(inv) : null; if (meth === 'PER_CASE' && rate == null) noBox.push(inv); }
