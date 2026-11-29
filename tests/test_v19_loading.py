@@ -231,3 +231,26 @@ def test_short_leftover_cartons_are_not_offered_again(v18, api, db):  # noqa: F8
     res = ls.scan(db, adm, lo2, codes[1])
     assert not res["ok"] and "already on a gate pass" in res["message"]
     db.rollback()
+
+
+def test_clubbed_invoices_load_together_and_make_one_gate_pass(v18, api, db):  # noqa: F811
+    """Steps 2 + 3: a club's cartons carry the lead invoice; scanning them loads the whole club."""
+    adm = _adm(db)
+    ia, ib = _mk(api, 1, 1)
+    a, b = db.get(Invoice, ia), db.get(Invoice, ib)
+    g = cs.club_invoices(db, adm, [a, b], 2)
+    cs.record_invoice_print(db, adm, a, result="PRINTED")
+    codes = [c.case_code for c in cs.label_first_cartons(db, a.id)]
+    lo = ls.start(db, adm, "MH12ZZ0009", a.cfa_id)
+    for c in codes:
+        assert ls.scan(db, adm, lo, c)["ok"]
+    prep = ls.prepare_gatepass(db, adm, lo)
+    assert ia in prep["ids"]
+    osho = db.scalar(select(Transporter).where(Transporter.code == "OSHO"))
+    req = ds.GatepassRequest(**local_auto(db), transporter_id=osho.id, cases={ia: 2, ib: 0})
+    slip = ds.create_gatepass(db, adm, [db.get(Invoice, ia), db.get(Invoice, ib)], req, loading=lo)
+    ls.link_slip(db, adm, lo, slip)
+    assert {ln.invoice_id for ln in slip.lines} == {ia, ib} and g.id
+    assert sum(ln.cases for ln in slip.lines) == 2                         # cartons counted once
+    assert all(c.status == CaseStatus.SCANNED for c in cs.cases_of(db, slip))
+    db.rollback()

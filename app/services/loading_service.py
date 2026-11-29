@@ -260,7 +260,9 @@ def prepare_gatepass(db: Session, user: User, lo: Loading) -> dict:
                       ref=inv.invoice_no, field="BOXES", old=inv.boxes, new=r["scanned"],
                       reason=f"Short load on {lo.number}")
             inv.boxes_source, inv.boxes = "OVERRIDE", r["scanned"]
-    return {"ids": [r["invoice"].id for r in rows], "cases": {r["invoice"].id: r["scanned"] for r in rows}}
+    mates = [i for i in cs.with_group_mates(db, [r["invoice"] for r in rows]) if i.id not in {r["invoice"].id for r in rows}]
+    return {"ids": [r["invoice"].id for r in rows] + [i.id for i in mates],   # a club's other invoices ride along
+            "cases": {**{r["invoice"].id: r["scanned"] for r in rows}, **{i.id: 0 for i in mates}}}
 
 
 def precheck(db: Session, user: User, loading_id: int) -> Loading:
@@ -276,7 +278,8 @@ def link_slip(db: Session, user: User, lo: Loading, slip: DispatchSlip) -> None:
     """The builder made `slip` from this loading: tie them together. Raises BusinessError (the builder rolls back)."""
     on = _on(db, lo)
     slip_invs = {ln.invoice_id for ln in slip.lines}
-    if not slip_invs <= {c.invoice_id for c in on}:
+    loaded = {i.id for i in cs.with_group_mates(db, list({c.invoice_id: c.invoice for c in on}.values()))}
+    if not slip_invs <= loaded:
         raise BusinessError("The gatepass has an invoice that is not loaded on " + lo.number)
     for c in on:
         if c.invoice_id not in slip_invs:   # the invoice was dropped in the builder: its cartons come off
