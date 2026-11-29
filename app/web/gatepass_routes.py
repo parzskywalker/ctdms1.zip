@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import OrderedDict
 from datetime import timedelta
 
@@ -21,6 +22,7 @@ from app.services import correction_service as crs
 from app.services import pawati_service as pws
 from app.services import dispatch_service as ds
 from app.services import late_service as late
+from app.services import loading_service
 from app.services import local_auto_service as las
 from app.services import einvoice_service as einv
 from app.services import eligibility_service as es
@@ -68,7 +70,7 @@ def _find_slip(db: Session, user: User, text: str) -> DispatchSlip | None:
     return None
 
 
-def _inv_json(db: Session, inv: Invoice) -> dict:
+def _inv_json(db: Session, inv: Invoice, cache: dict | None = None) -> dict:
     blocked = None
     if inv.status not in S.PRE_SLIP:
         blocked = f"already on gatepass {inv.dispatch_no}" if inv.dispatch_no else inv.status_label
@@ -91,7 +93,9 @@ def _inv_json(db: Session, inv: Invoice) -> dict:
             "company_rate": float(inv.rate_per_box) if inv.rate_per_box is not None else None,
             "blocked": blocked, "capture": inv.capture_mode,
             "plan_mode": inv.dispatch_mode if inv.status in S.PRE_SLIP else None,
-            "plan_tr": inv.transporter_id if inv.status in S.PRE_SLIP else None}
+            "plan_tr": inv.transporter_id if inv.status in S.PRE_SLIP else None,
+            # v1.9: the garage last used for this delivery location - a default only, staff can change it
+            "last_tr": loading_service.last_garage(db, inv, cache) if inv.status in S.PRE_SLIP else None}
 
 
 def _cards(db: Session, on) -> dict:
@@ -116,17 +120,18 @@ def _builder(request: Request, db: Session, user: User, *, ids: list[int] | None
         open_stmt = open_stmt.where(Invoice.cfa_id == cfa_id)
     open_invs = list(db.scalars(open_stmt.order_by(Invoice.invoice_date, Invoice.id).limit(400)))
     chosen = []
+    garage_cache: dict = {}
     for i in ids or []:
         inv = db.get(Invoice, i)
         if inv and can_see_invoice(user, inv):
-            row = _inv_json(db, inv)
+            row = _inv_json(db, inv, garage_cache)
             if form is not None and form.get(f"cases_{inv.id}"):
                 row["cases"] = safe_int(form.get(f"cases_{inv.id}")) or row["cases"]
             chosen.append(row)
     transporters = list(db.scalars(select(Transporter).where(Transporter.is_active.is_(True)).order_by(Transporter.name)))
     autos = list(db.scalars(select(OutsideAuto).where(OutsideAuto.is_active.is_(True)).order_by(OutsideAuto.name)))
     return render(request, "gatepass/new.html", {
-        "title": "New gatepass", "open_invs": [_inv_json(db, i) for i in open_invs], "chosen": chosen,
+        "title": "New gatepass", "open_invs": [_inv_json(db, i, garage_cache) for i in open_invs], "chosen": chosen,
         "transporters": transporters, "autos": autos, "cfas": cfas, "cfa_id": cfa_id,
         "cards": _cards(db, today), "modes": DispatchMode.LABELS, "form": form or {}, "problems": problems or [],
         "freight_source": ds.freight_source(db), "today": today,
@@ -241,7 +246,10 @@ def create(request: Request, form=Depends(get_form), db: Session = Depends(get_d
                 parts = [x.split(":") for x in raw.split(",") if x.strip()]
                 recv[inv.id] = [(safe_int(p[0]), safe_int(p[1]) if len(p) > 1 else n_all) for p in parts]
         req.receivers = recv or None
-        slip = ds.create_gatepass(db, user, invs, req)
+        loading = loading_service.precheck(db, user, safe_int(form.get("loading_id"))) if form.get("loading_id") else None
+        slip = ds.create_gatepass(db, user, invs, req, loading=loading)
+        if loading is not None:  # v1.9: made from a loading - its cartons are already scanned
+            loading_service.link_slip(db, user, loading, slip)
     except BusinessError as e:
         db.rollback()
         problems = [p.strip() for p in e.message.replace("Cannot generate gatepass: ", "").split(";") if p.strip()]
@@ -617,6 +625,13 @@ def scan_case(request: Request, form=Depends(get_form), db: Session = Depends(ge
             if code else None
         if gp is not None:
             return JSONResponse(_scan_gatepass(db, user, gp, slip, code, station))
+    if slip is not None and re.fullmatch(r"PW[0-9]+", code.upper()):  # v1.9: Garage Pawati scanned at the gate
+        ok = pws.gate_scan(db, user, slip, code, station)
+        db.commit()
+        payload = _scan_json(db, slip, {"result": "PAWATI_OK" if ok else "PAWATI_WRONG", "ok": ok, "case": None,
+                                        "message": "Garage Pawati OK" if ok else "STOP - this Pawati is not for this gatepass"})
+        payload.update(slip_id=slip.id, dispatch_no=slip.dispatch_no)
+        return JSONResponse(payload)
     res = cs.scan(db, user, code, slip, station=station)
     db.commit()
     target = slip or (_slip(db, user, res["slip_id"]) if res["slip_id"] else None)

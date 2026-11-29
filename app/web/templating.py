@@ -100,6 +100,7 @@ NAV = [
     ]),
     ("Dispatch desk", [
         ("Labels to Print", "/labels-desk", "case.print", "list"),
+        ("Loading", "/loadings", "case.print", "truck"),
         ("Ready to Load", "/ready-to-load", "load.plan", "truck"),
         ("Make Gatepass", "/gatepass/new", "load.plan", "scan"),
         ("Planned Loads", "/load-plans", "dispatch.operate|load.plan", "list"),

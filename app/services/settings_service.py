@@ -121,6 +121,9 @@ DEFAULTS: dict[str, tuple[str, str, str, str, str | None]] = {
     "gate.eway_required_above": ("0", "decimal", "Dispatch controls",
                                  "Gate-out needs an e-way bill number for every invoice above this amount (₹). "
                                  "0 = no check. The GST limit is usually 50000.", None),
+    "gate.pawati_scan_required": ("true", "bool", "Dispatch controls",
+                                  "v1.9: every Garage Pawati of a local-auto trip must be scanned by the gate staff before "
+                                  "the gatepass can go out", None),
     "einvoice.signature_check": ("WARN", "choice", "Import",
                                  "E-invoice QR signature (needs the IRP public key, CTDMS_IRP_PUBLIC_KEY_FILE): "
                                  "OFF / WARN (flag invalid QRs) / BLOCK (refuse invalid QRs)", "OFF,WARN,BLOCK"),

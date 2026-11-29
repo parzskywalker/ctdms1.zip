@@ -1,0 +1,18 @@
+<div class="card flush" id="waiting-card" style="margin-bottom:12px">
+  <div class="card-head"><h3>Waiting to load</h3></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Area</th><th>Invoices</th><th class="num">Cartons</th><th>Left from</th></tr></thead>
+    <tbody>
+    {% for area, g in waiting.items() %}
+      <tr><td><b>{{ area }}</b></td>
+        <td>{% for r in g.invoices.values() %}{{ r.invoice.invoice_no }} ({{ r.cartons }}){% if not loop.last %}, {% endif %}{% endfor %}</td>
+        <td class="num">{{ g.cartons }}</td>
+        <td class="nowrap">{% if g.left_from %}L-{{ '%04d' % g.left_from }}{% if g.left %} · {{ g.left.strftime('%d %b') }}{% endif %}{% endif %}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="empty">No carton is waiting - cartons taken off a loading appear here until they are scanned onto a vehicle again.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>

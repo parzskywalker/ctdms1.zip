@@ -354,7 +354,7 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
             problems.append(f"{tag}: cases must be a whole number")
             continue
         if club is not None:
-            live = cs.label_first_cartons(db, inv.id)
+            live = cs.cartons_to_ship(db, inv.id)
             cases = len(live)
             if not live:
                 problems.append(f"{tag}: the club's labels are not printed yet - print them at Labels to Print first")
@@ -363,7 +363,7 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
             if pend:
                 problems.append(f"{tag}: {pend} label(s) not confirmed as printed - confirm them at Labels to Print")
         elif labels_first:  # v1.8: the cartons labelled at the label desk are the count
-            live = cs.label_first_cartons(db, inv.id)
+            live = cs.cartons_to_ship(db, inv.id)
             if live:
                 cases = len(live)
                 pend = sum(1 for c in live if c.status == CaseStatus.LABEL_PENDING)
@@ -582,7 +582,7 @@ def _gatepass_snapshot(db: Session, slip: DispatchSlip, planned: list[PlannedLin
 
 
 def create_gatepass(db: Session, user: User, invs: list[Invoice], req: GatepassRequest,
-                    plan: LoadPlan | None = None) -> DispatchSlip:
+                    plan: LoadPlan | None = None, loading=None) -> DispatchSlip:
     """plan: v1.8.4 - an operator makes the gatepass from the Depot Manager's saved plan; the planner authorises it
     (vehicle planning, urgent trip, eligibility override and cross-company are checked against the planner)."""
     _perm(user, "dispatch.operate")
@@ -595,6 +595,10 @@ def create_gatepass(db: Session, user: User, invs: list[Invoice], req: GatepassR
     if busy:
         raise BusinessError("Cannot generate gatepass: already in a vehicle plan - make it from Planned Loads, or the "
                             "Depot Manager cancels the plan: " + ", ".join(busy))
+    on_loading = {} if loading is not None else cs.open_loading_of(db, [i.id for i in invs])  # v1.9: loaded invoices
+    if on_loading:                                                                     # go through the Loading screen
+        raise BusinessError("Cannot generate gatepass: being loaded - make the gate pass from the Loading screen: " +
+                            ", ".join(f"{i.invoice_no} ({on_loading[i.id]})" for i in invs if i.id in on_loading))
     planned, totals, problems = plan_gatepass(db, authoriser, invs, req)
     if problems:
         raise BusinessError("Cannot generate gatepass: " + "; ".join(problems))

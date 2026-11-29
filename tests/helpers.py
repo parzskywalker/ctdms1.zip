@@ -142,6 +142,8 @@ def _slip_facts(slip_id: int) -> dict:
                 DispatchCase.slip_id == slip_id, DispatchCase.status == "LABELLED").order_by(DispatchCase.id))],
             "pawatis": [str(i) for i in s.scalars(_select(GaragePawati.id).where(
                 GaragePawati.slip_id == slip_id, GaragePawati.print_count == 0, GaragePawati.status != "CANCELLED"))],
+            "pawati_codes": [f"PW{i}" for i in s.scalars(_select(GaragePawati.id).where(
+                GaragePawati.slip_id == slip_id, GaragePawati.status != "CANCELLED"))],
             "printed": slip.print_count, "number": slip.dispatch_no}
     finally:
         s.close()
@@ -161,6 +163,8 @@ def scan_cases_web(slip_id: int, gate: str = "admin") -> int:
     g = WebClient(gate)
     codes = _slip_facts(slip_id)["labelled"]
     for code in codes:
+        assert g.post("/gatepass/scan-case", data={"code": code, "slip_id": str(slip_id)}).json()["ok"], code
+    for code in _slip_facts(slip_id)["pawati_codes"]:  # v1.9: the guard scans every Garage Pawati too
         assert g.post("/gatepass/scan-case", data={"code": code, "slip_id": str(slip_id)}).json()["ok"], code
     return len(codes)
 

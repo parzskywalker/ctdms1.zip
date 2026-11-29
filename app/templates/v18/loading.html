@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .ld .msg { font-size: 1.15rem; font-weight: 700; padding: 10px; border-radius: 8px; margin: 8px 0; }
+  .ld .ok { background: #dcfce7; color: #14532d; } .ld .bad { background: #fee2e2; color: #7f1d1d; } .ld .info { background: #e0f2fe; color: #0c4a6e; }
+  .ld #scan { font-size: 1.5rem; padding: 12px; width: 100%; }
+  .ld tr.done td { background: #dcfce7; }
+  .ld .remove-on { outline: 3px solid #b91c1c; }
+  .ld .banner { background: #fef3c7; color: #78350f; padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; font-weight: 600; }
+</style>
+<div class="ld">
+<div class="page-head">
+  <div><h1>Loading {{ lo.number }} · <span class="mono">{{ lo.vehicle_no }}</span></h1>
+  <div class="sub">Scan each carton label as it goes onto the vehicle. <b>Remove mode</b> (<kbd>F6</kbd>): scan a carton to take it off again. <b>Make gate pass</b> (<kbd>F8</kbd>) when every invoice is complete.</div></div>
+  <a class="btn" href="/loadings">All loadings</a>
+</div>
+
+<div id="banners">{% for b in st.banners %}<div class="banner">{{ b }}</div>{% endfor %}</div>
+
+<div class="card" style="margin-bottom:12px">
+  <form id="scanform" data-allow-resubmit onsubmit="return false">
+    <input id="scan" autocomplete="off" autofocus placeholder="Scan the carton label (Enter)" inputmode="numeric" aria-label="Carton code">
+    <div id="msg" class="msg info">Ready - scan the first carton.</div>
+    <div class="row" style="gap:8px">
+      <button class="btn" type="button" id="rm" data-key="F6" aria-pressed="false">Remove mode: off (F6)</button>
+      <span class="muted" id="count">{{ st.cartons }} carton(s) loaded</span>
+    </div>
+  </form>
+</div>
+
+<div class="card flush" style="margin-bottom:12px">
+  <div class="table-wrap">
+  <table class="data" id="inv">
+    <thead><tr><th>Invoice</th><th>Customer</th><th>Area</th><th class="num">Loaded</th><th></th></tr></thead>
+    <tbody>
+    {% for r in st.rows %}
+      <tr data-id="{{ r.id }}" class="{{ 'done' if r.complete else '' }}">
+        <td class="nowrap"><b>{{ r.no }}</b></td><td>{{ r.customer }}</td><td>{{ r.area }}</td>
+        <td class="num"><b>{{ r.scanned }} / {{ r.total }}</b>{% if r.short %} <span class="badge">short</span>{% endif %}</td>
+        <td class="nowrap">
+          <form method="post" action="/loadings/{{ lo.id }}/take-off" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="invoice_id" value="{{ r.id }}"><button class="btn btn-sm" type="submit">Take off</button></form>
+          {% if can_short and not r.complete %}
+          <form method="post" action="/loadings/{{ lo.id }}/short" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="invoice_id" value="{{ r.id }}"><input name="reason" placeholder="Reason to go short" minlength="5" required style="width:11em"><button class="btn btn-sm" type="submit">Let it go short</button></form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr class="empty-row"><td colspan="5" class="empty">Nothing loaded yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="row" style="gap:8px;margin-bottom:12px">
+  {% if can_plan %}
+  <form method="post" action="/loadings/{{ lo.id }}/make"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-primary btn-lg" type="submit" data-key="F8">Make gate pass</button></form>
+  <form method="post" action="/loadings/{{ lo.id }}/cancel" onsubmit="return confirm('Cancel this loading? All its cartons go back to waiting.')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="reason" value="Loading cancelled"><button class="btn" type="submit">Cancel loading</button></form>
+  {% endif %}
+</div>
+
+{% include "v18/_loading_waiting.html" %}
+</div>
+<script>
+(function () {
+  const csrf = {{ csrf|tojson }}, url = '/loadings/{{ lo.id }}/scan';
+  let removeMode = false, busy = false, queue = [];
+  const $ = (id) => document.getElementById(id);
+  function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+  function say(text, kind) { const m = $('msg'); m.textContent = text; m.className = 'msg ' + kind; }
+  function beep(ok) { try { const a = new AudioContext(), o = a.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? 0.12 : 0.4)); } catch (e) {} }
+  function render(s) {
+    if (!s.rows) return;
+    $('count').textContent = s.cartons + ' carton(s) loaded';
+    $('banners').innerHTML = (s.banners || []).map((b) => '<div class="banner">' + esc(b) + '</div>').join('');
+    const tb = $('inv').tBodies[0];
+    const old = {}; [...tb.rows].forEach((r) => { if (r.dataset.id) old[r.dataset.id] = r; });
+    let needReload = false;
+    s.rows.forEach((r) => {
+      const tr = old[r.id];
+      if (!tr) { needReload = true; return; }
+      tr.className = r.complete ? 'done' : '';
+      tr.cells[3].innerHTML = '<b>' + r.scanned + ' / ' + r.total + '</b>' + (r.short ? ' <span class="badge">short</span>' : '');
+    });
+    if (needReload || s.rows.length !== Object.keys(old).length) location.reload();
+  }
+  async function handle(code) {
+    code = (code || '').trim(); if (!code) return;
+    if (busy) { queue.push(code); return; }
+    busy = true;
+    try {
+      const f = new FormData(); f.append('csrf_token', csrf); f.append('code', code); f.append('mode', removeMode ? 'remove' : 'scan');
+      const r = await (await fetch(url, { method: 'POST', body: f, headers: { 'X-CSRF-Token': csrf } })).json();
+      say(r.message, r.ok ? 'ok' : 'bad'); beep(r.ok); render(r);
+    } catch (e) { say('No connection - scan again', 'bad'); beep(false); }
+    busy = false;
+    if (queue.length) handle(queue.shift());
+  }
+  $('scanform').addEventListener('submit', (e) => { e.preventDefault(); handle($('scan').value); $('scan').value = ''; $('scan').focus(); });
+  $('scan').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); handle($('scan').value); $('scan').value = ''; } });
+  $('rm').addEventListener('click', () => {
+    removeMode = !removeMode; $('rm').textContent = 'Remove mode: ' + (removeMode ? 'ON' : 'off') + ' (F6)';
+    $('rm').setAttribute('aria-pressed', removeMode); $('scan').classList.toggle('remove-on', removeMode); $('scan').focus();
+    say(removeMode ? 'REMOVE mode - a scanned carton comes OFF the vehicle' : 'Scan mode - cartons go ON the vehicle', 'info');
+  });
+})();
+</script>
+{% endblock %}
