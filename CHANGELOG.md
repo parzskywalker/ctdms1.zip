@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.1
+- Loading screen scans with the phone camera too (Chrome on Android; starts by itself on a phone, button F7 on a PC, torch button); the same carton seen again within 3 seconds is ignored. The scanner gun keeps working as before.
+
 ## 1.9.0
 - A Loading can be saved as a planned load (gate pass screen > Save as plan for an operator, F9): the scanned vehicle waits in Planned Loads and an operator or the Depot Manager makes the gate pass later; the load is locked while planned (cancel the plan to change it); cartons stay counted as scanned.
 - Step 3: Club invoices of one customer into shared cartons (Labels to Print: tick, Club / F7, type the carton count; every label lists all invoice numbers, "+N more" beyond 6; Un-club before any gate pass; a club moves to the vehicle together and its cartons are charged once; migration 0025). Add a late invoice to a gate pass before it leaves (inside existing cartons - same codes - or in new cartons; the gate pass, labels and Garage Pawati are brought up to date for reprint).

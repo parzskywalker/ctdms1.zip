@@ -6,6 +6,7 @@
   .ld #scan { font-size: 1.5rem; padding: 12px; width: 100%; }
   .ld tr.done td { background: #dcfce7; }
   .ld .remove-on { outline: 3px solid #b91c1c; }
+  .ld video { width: 100%; max-height: 38vh; background: #000; border-radius: 10px; object-fit: cover; margin-bottom: 6px; }
   .ld .banner { background: #fef3c7; color: #78350f; padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; font-weight: 600; }
 </style>
 <div class="ld">
@@ -19,10 +20,13 @@
 
 <div class="card" style="margin-bottom:12px">
   <form id="scanform" data-allow-resubmit onsubmit="return false">
+    <video id="cam" playsinline muted hidden></video>
     <input id="scan" autocomplete="off" autofocus placeholder="Scan the carton label (Enter)" inputmode="numeric" aria-label="Carton code">
     <div id="msg" class="msg info">Ready - scan the first carton.</div>
     <div class="row" style="gap:8px">
       <button class="btn" type="button" id="rm" data-key="F6" aria-pressed="false">Remove mode: off (F6)</button>
+      <button class="btn" type="button" id="camb" data-key="F7">Phone camera (F7)</button>
+      <button class="btn" type="button" id="torch" hidden>Torch</button>
       <span class="muted" id="count">{{ st.cartons }} carton(s) loaded</span>
     </div>
   </form>
@@ -101,6 +105,31 @@
     m.textContent = a.textContent.trim(); m.className = 'msg ' + (a.classList.contains('alert-error') ? 'bad' : 'ok'); } })();
   $('scanform').addEventListener('submit', (e) => { e.preventDefault(); handle($('scan').value); $('scan').value = ''; $('scan').focus(); });
   $('scan').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); handle($('scan').value); $('scan').value = ''; } });
+  // v1.9.1: scan with the phone camera too (Chrome on Android); the same carton seen again within 3 s is ignored
+  let camOn = false, track = null, last = '', lastAt = 0;
+  async function camera() {
+    if (camOn) return;
+    if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { say('Camera scanning needs Chrome on Android - use the scanner gun or type the code', 'bad'); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      $('cam').hidden = false; $('cam').srcObject = stream; await $('cam').play(); track = stream.getVideoTracks()[0];
+      camOn = true; $('camb').hidden = true; $('torch').hidden = false;
+      say('Camera on - point it at the carton label', 'info');
+      const det = new BarcodeDetector({ formats: ['code_128', 'code_39', 'qr_code', 'ean_13'] });
+      setInterval(async () => {
+        if (busy) return;
+        try {
+          const b = await det.detect($('cam')); if (!b.length) return;
+          const code = b[0].rawValue, now = Date.now();
+          if (code === last && now - lastAt < 3000) return;
+          last = code; lastAt = now; handle(code);
+        } catch (e) {}
+      }, 250);
+    } catch (e) { say('Camera not allowed - allow it in Chrome, or use the scanner gun', 'bad'); }
+  }
+  $('camb').addEventListener('click', camera);
+  $('torch').addEventListener('click', () => { if (!track) return; const on = !track._on; track.applyConstraints({ advanced: [{ torch: on }] }).then(() => { track._on = on; }).catch(() => say('No torch on this phone', 'bad')); });
+  if (matchMedia('(pointer: coarse)').matches) camera();   // on a phone the camera starts by itself
   $('rm').addEventListener('click', () => {
     removeMode = !removeMode; $('rm').textContent = 'Remove mode: ' + (removeMode ? 'ON' : 'off') + ' (F6)';
     $('rm').setAttribute('aria-pressed', removeMode); $('scan').classList.toggle('remove-on', removeMode); $('scan').focus();

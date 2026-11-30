@@ -254,3 +254,12 @@ def test_clubbed_invoices_load_together_and_make_one_gate_pass(v18, api, db):  #
     assert sum(ln.cases for ln in slip.lines) == 2                         # cartons counted once
     assert all(c.status == CaseStatus.SCANNED for c in cs.cases_of(db, slip))
     db.rollback()
+
+
+def test_loading_screen_has_the_phone_camera_scanner(v18, api, web, db):  # noqa: F811
+    adm = _adm(db)
+    inv = db.get(Invoice, _mk(api, 1)[0])
+    lo = ls.start(db, adm, "MH12ZZ0010", inv.cfa_id)
+    db.commit()
+    page = web("cfa.raipur").get(f"/loadings/{lo.id}").text
+    assert 'id="cam"' in page and "BarcodeDetector" in page and "Phone camera (F7)" in page
