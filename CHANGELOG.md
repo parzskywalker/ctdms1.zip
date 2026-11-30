@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.3
+- Phones: dashboard charts and boxes stay inside the screen (no left-right scrolling); a wide table scrolls inside its own box.
+
 ## 1.9.2
 - Two clashes between the old and new way closed: an invoice already in a vehicle plan (Ready to Load) is refused when scanned onto a vehicle, and an invoice being loaded cannot be saved into a plan from Make Gatepass - both are refused at once with a clear message instead of failing later.
 - Alt+M menu mode (arrows move, Enter opens, a letter jumps, Esc back); Alt+B folds the menu to icons. Cleaner, more professional look on every screen (menu icons, quieter tables, one button style, search with a magnifier, initial badge). Pressed buttons show "Working..." until the page answers; messages pop up bottom-right (green ones close by themselves, red ones stay; Esc closes); two-way switches for Tulsyan / Plain and Scan on / Take off; in-page confirm for Take off, Cancel loading and Cancel plan; empty lists say what to do next.
