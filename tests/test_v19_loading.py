@@ -8,6 +8,7 @@ from app.models import CaseStatus, DispatchException, DispatchSlip, Invoice, Loa
 from app.services import case_service as cs
 from app.services import dispatch_service as ds
 from app.services import gate_service
+from app.services.utils import to_local
 from app.services import loading_service as ls
 from app.services import pawati_service as pws
 from app.services import settings_service as cfg
@@ -84,6 +85,7 @@ def test_remove_take_off_waiting_and_banner(v18, api, db):  # noqa: F811
     wait = ls.waiting(db, adm)
     area = a.location.name
     assert wait[area]["cartons"] >= 3 and a.id in wait[area]["invoices"]
+    assert wait[area]["left"] == to_local(max(cs.find_case(db, c).loaded_at for c in ca))                  # v1.9.4: the depot's date, not UTC
     ls.scan(db, adm, lo, cb[0])                                                                  # invoice b in the same area
     banner = " ".join(ls.banners(db, adm, lo))
     assert f"Also waiting for {area}" in banner and "Scan them to load" in banner and f"L-{lo.id:04d}" in banner

@@ -99,6 +99,7 @@ def change_garage(pid: int, request: Request, transporter_id: str = Form(""), ra
     old = p.transporter.name
     crs.change_garage(db, user, p, safe_int(transporter_id) or 0, rate_choice, rate, reason)
     db.commit()
+    db.refresh(p)  # p.transporter still held the old garage
     flash(request, f"Pawati {p.pawati_no}: garage changed from {old} to {p.transporter.name}. Audited.", "success")
     return redirect(safe_path(back, f"/gatepass/{p.slip_id}"))
 

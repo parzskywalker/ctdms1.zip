@@ -1,6 +1,6 @@
 """CTDMS - Central Transportation Expense & Dispatch Management System."""
 
-__version__ = "1.9.3"
+__version__ = "1.9.4"
 
 
 def _register_safe_int_convertor() -> None:

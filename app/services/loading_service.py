@@ -22,6 +22,7 @@ from app.services import audit
 from app.services import case_service as cs
 from app.services.errors import BusinessError
 from app.services.scope import apply_invoice_scope, can_see_invoice, visible_cfas
+from app.services.utils import to_local
 
 MODULE = "LOADING"
 STATION = "loading"
@@ -348,6 +349,8 @@ def waiting(db: Session, user: User) -> "OrderedDict[str, dict]":
         g["cartons"] += 1
         if g["left"] is None or (c.loaded_at and c.loaded_at > g["left"]):
             g["left"], g["left_from"] = c.loaded_at, c.left_loading_id
+    for g in out.values():
+        g["left"] = to_local(g["left"])  # stored in UTC; shown as the depot's own date
     return OrderedDict(sorted(out.items()))
 
 

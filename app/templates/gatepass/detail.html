@@ -192,7 +192,12 @@
 {% if slip.case_control == 'REQUIRED' and not slip.is_void and not slip.gate_out_at %}
 <script>
 /* the operator sees the batch go out without doing anything: the page refreshes while it waits at the gate */
-setInterval(function () { if (!document.hidden && !document.activeElement.matches('input,select,textarea')) location.reload(); }, 10000);
+/* never while someone is typing, has a form open (Change garage) or a Yes / No box is up */
+function busy() {
+  if (document.activeElement.matches('input,select,textarea') || document.querySelector('.kb-layer, details[open] form')) return true;
+  return Array.from(document.querySelectorAll('form input, form textarea, form select')).some(function (i) { return i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.tagName === 'SELECT' ? i.selectedIndex !== Math.max(0, Array.from(i.options).findIndex(function (o) { return o.defaultSelected; })) :i.value !== i.defaultValue; });
+}
+setInterval(function () { if (!document.hidden && !busy()) location.reload(); }, 10000);
 </script>
 {% endif %}
 {% endblock %}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.4
+- Change garage: the message now names the new garage (it said "from OSHO EXPRESS to OSHO EXPRESS").
+- Gate pass page: the 10-second refresh waits while a form is open or something is being typed or picked (it wiped a half-filled Change garage form or a Yes / No box).
+- Loading: "Waiting to load" and the "Also waiting" banner show the depot's own date, not the UTC date.
+- Video manual 05 (Guma manager, 4 parts) recording scripts: docs/video_manual/tools/run_guma_manual.py, guma_setup.py, guma_prep.py.
+
 ## 1.9.3
 - Phones: dashboard charts and boxes stay inside the screen (no left-right scrolling); a wide table scrolls inside its own box.
 

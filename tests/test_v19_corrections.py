@@ -62,6 +62,15 @@ def test_change_garage_within_24h_needs_no_reason_new_rate(db, world):  # noqa: 
     assert "changed from P3 Transport" in page and "Change garage" in page
 
 
+def test_change_garage_message_names_the_new_garage(db, world):  # noqa: F811
+    """v1.9.4: the green message said 'from OSHO EXPRESS to OSHO EXPRESS' (the Pawati still held the old garage)."""
+    _, sid, p = _trip(db, world)
+    db.commit()
+    page = WebClient("cfa.raipur").post(f"/pawati/{p.id}/change-garage",
+                                        data={"transporter_id": str(world["tr2"].id), "rate_choice": "NEW"}).text
+    assert "garage changed from P3 Transport to P3 Roadways" in page
+
+
 def test_keep_old_rate_and_typed_rate_when_new_garage_has_none(db, world):  # noqa: F811
     inv_id, sid, p = _trip(db, world)
     dm = _user(db, "cfa.raipur")
