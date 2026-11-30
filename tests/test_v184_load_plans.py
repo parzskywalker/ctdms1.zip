@@ -111,3 +111,21 @@ def test_loading_saved_as_plan_operator_makes_the_gate_pass_later(v18, api, web,
     slip = db.get(DispatchSlip, plan.slip_id)
     assert db.get(Loading, lo.id).slip_id == slip.id
     assert all(c.status == CaseStatus.SCANNED for c in cs.cases_of(db, slip))   # the guard does not scan cartons again
+
+
+def test_v192_planned_invoice_refused_at_scan_and_loaded_invoice_refused_at_plan_save(v18, api, web, db):  # noqa: F811
+    """The two old/new clashes: each is refused at once, never after the truck is loaded or by the operator later."""
+    from app.services import loading_service as ls
+    a, b = _labelled(db, api), _labelled(db, api)
+    mgr = db.scalar(select(User).where(User.username == "cfa.raipur"))
+    dm = web("cfa.raipur")
+    dm.post("/load-plans/save", {"ids": [a], **_vehicle(db)})                    # a: planned the old way
+    plan = db.scalar(select(LoadPlan).where(LoadPlan.status == "OPEN").order_by(LoadPlan.id.desc()))
+    lo = ls.start(db, mgr, "CG04ZZ0002", db.get(Invoice, a).cfa_id)
+    res = ls.scan(db, mgr, lo, cs.label_first_cartons(db, a)[0].case_code)
+    assert not res["ok"] and f"vehicle plan #{plan.id}" in res["message"]
+    assert ls.scan(db, mgr, lo, cs.label_first_cartons(db, b)[0].case_code)["ok"]  # b: on the loading
+    db.commit()
+    page = dm.post("/load-plans/save", {"ids": [b], **_vehicle(db)}).text        # b saved as a plan the old way
+    assert "Being loaded" in page and lo.number in page
+    assert db.scalar(select(LoadPlan).where(LoadPlan.status == "OPEN").order_by(LoadPlan.id.desc())).id == plan.id

@@ -63,6 +63,16 @@ def plan_of(db: Session, lo: Loading):
     return None
 
 
+def _held_by_plan(db: Session, inv: Invoice) -> int | None:
+    """The open vehicle plan (made from Ready to Load, not from a loading) that already holds this invoice or its club."""
+    from app.models import LoadPlan
+    ids = {i.id for i in cs.with_group_mates(db, [inv])}
+    for p in db.scalars(select(LoadPlan).where(LoadPlan.status.in_([LoadPlan.OPEN, "MAKING"]))):
+        if not (p.fields or {}).get("loading_id") and ids & set(p.invoice_ids or []):
+            return p.id
+    return None
+
+
 def _require_unplanned(db: Session, lo: Loading) -> None:
     p = plan_of(db, lo)
     if p is not None:
@@ -164,6 +174,11 @@ def scan(db: Session, user: User, lo: Loading, code: str) -> dict:
     if inv.status not in InvoiceStatus.PRE_SLIP:
         return _refuse(db, user, raw, case, "ON_GATEPASS",
                        f"Invoice {inv.invoice_no} is already on a gate pass ({inv.status_label}) - this carton cannot be loaded again")
+    held = _held_by_plan(db, inv)
+    if held:   # v1.9.2: refused now, not after the truck is loaded
+        return _refuse(db, user, raw, case, "IN_PLAN",
+                       f"Invoice {inv.invoice_no} is in vehicle plan #{held} (Planned Loads) - make its gate pass there, "
+                       "or the Depot Manager cancels that plan first")
     case.loading_id, case.loaded_at = lo.id, utcnow()
     case.status = CaseStatus.SCANNED
     _record(db, user, raw, case, "OK")

@@ -12,6 +12,7 @@ from app.db import get_db
 from app.models import DispatchMode, Invoice, Loading, LoadPlan, OutsideAuto, Transporter, User, utcnow
 from app.security.auth import csrf_protect, require
 from app.services import audit
+from app.services import case_service as cs
 from app.services import dispatch_service as ds
 from app.services import loading_service as ls
 from app.services.errors import BusinessError
@@ -76,6 +77,10 @@ def save(request: Request, form=Depends(get_form), db: Session = Depends(get_db)
                                 ", ".join(i.invoice_no for i in invs if i.id in held))
         fields = {k: form.get(k) for k in KEEP if form.get(k)}
         fields.update({f"cases_{i}": form.get(f"cases_{i}") for i in ids if form.get(f"cases_{i}")})
+        loaded = cs.open_loading_of(db, ids)
+        if loaded and not form.get("loading_id"):  # v1.9.2: refused now, not when the operator makes the gate pass
+            raise BusinessError("Being loaded - save the plan from the Loading screen (Make gate pass > Save as plan): "
+                                + ", ".join(f"{i.invoice_no} ({loaded[i.id]})" for i in invs if i.id in loaded))
         if form.get("loading_id"):  # v1.9: saved from a Loading - the plan carries the scanned vehicle
             lo = ls.precheck(db, user, safe_int(form.get("loading_id")))
             if ls.plan_of(db, lo):
