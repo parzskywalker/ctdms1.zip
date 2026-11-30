@@ -112,7 +112,7 @@ def test_gatepass_many_invoices_priced_from_rate_card_print_then_gate_out(api, w
     assert "Print the case labels first" in r.text
     confirm_labels(slip.id, "operator.raipur")                                          # the labels come first
     r = w.post(f"/gatepass/{slip.id}/print", {"size": "A5", "mode": "print"})
-    assert r.status_code == 200 and slip.dispatch_no in r.text and "<svg" in r.text   # barcode for the gate
+    assert r.status_code == 200 and slip.dispatch_no in r.text and r.text.count("<svg") > r.text.count("<svg class=\"ico\"")   # barcode for the gate
     r = w.post(f"/gatepass/{slip.id}/print", {"size": "A4", "mode": "pdf", "reason": "Second copy for driver"})
     assert r.content[:4] == b"%PDF"
     assert get_inv(a.id).status == "SLIP_PRINTED"

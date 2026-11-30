@@ -211,7 +211,8 @@ def test_old_gatepass_gets_its_labels_prints_again_and_leaves_only_by_the_gate_s
         ds.gate_scan_out(db, gate, slip)
     db.rollback()
     old_labels = WebClient("operator.raipur").get(f"/gatepass/{sid}/labels")           # no barcode-less old labels
-    assert "no case labels yet" in old_labels.text and "<svg" not in old_labels.text
+    assert "no case labels yet" in old_labels.text
+    assert old_labels.text.count("<svg") == old_labels.text.count('<svg class="ico"')   # menu icons only, no barcode
 
     # the operator (case.print) makes them from the screen
     r = WebClient("operator.raipur").post(f"/gatepass/{sid}/make-labels")

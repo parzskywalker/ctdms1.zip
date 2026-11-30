@@ -101,4 +101,4 @@ def test_admin_can_excuse_one_admin_from_the_phone_code(web, db, monkeypatch):
 
 def test_setup_page_shows_a_qr_picture(web):
     page = web("admin").get("/account/2fa").text
-    assert "<svg" in page and "Turn on" in page
+    assert page.count("<svg") > page.count("<svg class=\"ico\"") and "Turn on" in page  # the QR, not a menu icon
