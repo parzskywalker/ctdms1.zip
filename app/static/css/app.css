@@ -602,3 +602,12 @@ label { font-size: 12.5px; color: var(--ink-2); }
   body.side-mini .side a { justify-content: center; padding: 8px 0; }
   body.side-mini .side a .ico { width: 19px; height: 19px; }
 }
+
+/* v1.9.2 phone fixes: a tidy top bar (name only, Sign out), no fold button in the phone menu drawer */
+@media (max-width: 1024px) { .side-fold { display: none; } }
+@media (max-width: 720px) {
+  .topbar { padding: 0 12px; gap: 8px; height: 54px; }
+  .topbar .who small, .topbar a.btn[href="/account/password"] { display: none; }
+  .topbar .who b { display: block; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toasts { right: 12px; left: 12px; width: auto; }
+}

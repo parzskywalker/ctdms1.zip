@@ -45,6 +45,11 @@
     f.addEventListener('submit', () => setTimeout(() => window.location.reload(), 1500));
   });
 
+  // v1.9.2 phones: a table opens at its first column (the cursor jumping to a box must not hide invoice / customer)
+  if (window.matchMedia && matchMedia('(pointer: coarse)').matches) {
+    setTimeout(() => $$('.table-wrap').forEach((t) => { t.scrollLeft = 0; }), 50);
+  }
+
   // Double-submit protection; v1.9.2: the pressed button says "Working…" with a spinner until the page answers
   function working(b, on) {
     if (on && !b.classList.contains('is-working')) {

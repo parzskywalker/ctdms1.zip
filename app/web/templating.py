@@ -84,7 +84,18 @@ env.filters.update(money=fmt_money, kpi_money=_kpi_money, int=fmt_int, date=fmt_
                    status_label=lambda s: InvoiceStatus.LABELS.get(s, (s or "").replace("_", " ").title()),
                    level_label=lambda s: RateLevel.LABELS.get(s, s or "—"), display=display, jsdata=_tojson,
                    barcode_svg=_barcode_svg)
-env.globals.update(app_version=__version__, InvoiceStatus=InvoiceStatus)
+def _asset_tag() -> str:
+    """Version + a fingerprint of the stylesheet and scripts: browsers fetch fresh files whenever they change, even
+    without a new version number (v1.9.2 - staff never see an old look or old keys after an update)."""
+    import hashlib
+    h = hashlib.sha1()
+    static = Path(__file__).resolve().parent.parent / "static"
+    for f in sorted([*static.glob("css/*.css"), *static.glob("js/*.js")]):
+        h.update(f.read_bytes())
+    return f"{__version__}.{h.hexdigest()[:8]}"
+
+
+env.globals.update(app_version=_asset_tag(), InvoiceStatus=InvoiceStatus)
 
 # (group, [(label, url, permission(s) - any of "a|b", icon)]). Each entry is shown only when the user really holds the
 # permission, so the menu, the F3 "go to" list and the keyboard order never contain a screen the role cannot open.
