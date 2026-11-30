@@ -81,3 +81,33 @@ def test_planned_invoice_is_held_and_cancel_releases_it(v18, api, web, db):  # n
     assert db.get(Invoice, a).invoice_no in dm.get("/ready-to-load").text
     assert "Vehicle plan #" in web("operator.raipur").get(f"/load-plans/{plan.id}").text  # page opens, no make button
     assert "Make gate pass" not in web("operator.raipur").get(f"/load-plans/{plan.id}").text
+
+
+def test_loading_saved_as_plan_operator_makes_the_gate_pass_later(v18, api, web, db):  # noqa: F811
+    """v1.9 (owner, 30 Nov): scan the vehicle, save it as a planned load, an operator makes the gate pass afterwards."""
+    from app.models import CaseStatus, Loading
+    from app.services import loading_service as ls
+    a = _labelled(db, api)
+    mgr = db.scalar(select(User).where(User.username == "cfa.raipur"))
+    inv = db.get(Invoice, a)
+    lo = ls.start(db, mgr, "CG04ZZ0001", inv.cfa_id)
+    for c in cs.label_first_cartons(db, a):
+        assert ls.scan(db, mgr, lo, c.case_code)["ok"]
+    db.commit()
+    dm = web("cfa.raipur")
+    dm.post("/load-plans/save", {"ids": [a], "loading_id": str(lo.id), f"cases_{a}": "2", **_vehicle(db)})
+    plan = db.scalar(select(LoadPlan).where(LoadPlan.status == "OPEN").order_by(LoadPlan.id.desc()))
+    assert plan.invoice_ids == [a] and plan.fields["loading_id"] == str(lo.id)
+    db.expire_all()
+    assert "Saved as vehicle plan" in dm.get(f"/loadings/{lo.id}").text
+    with pytest.raises(BusinessError, match="saved as vehicle plan"):            # the load is locked while planned
+        ls.remove(db, mgr, db.get(Loading, lo.id), cs.label_first_cartons(db, a)[0].case_code)
+    db.rollback()
+
+    web("operator.raipur").post(f"/load-plans/{plan.id}/make")
+    db.expire_all()
+    plan = db.get(LoadPlan, plan.id)
+    assert plan.status == "MADE" and db.get(Loading, lo.id).status == "MADE"
+    slip = db.get(DispatchSlip, plan.slip_id)
+    assert db.get(Loading, lo.id).slip_id == slip.id
+    assert all(c.status == CaseStatus.SCANNED for c in cs.cases_of(db, slip))   # the guard does not scan cartons again

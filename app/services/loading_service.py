@@ -54,6 +54,22 @@ def _require_open(lo: Loading) -> None:
         raise BusinessError(f"Loading {lo.number} is {lo.status.lower()} - open a new one")
 
 
+def plan_of(db: Session, lo: Loading):
+    """The vehicle plan saved from this loading (Planned Loads), while it waits for its gatepass."""
+    from app.models import LoadPlan
+    for p in db.scalars(select(LoadPlan).where(LoadPlan.status.in_([LoadPlan.OPEN, "MAKING"]))):
+        if str((p.fields or {}).get("loading_id")) == str(lo.id):
+            return p
+    return None
+
+
+def _require_unplanned(db: Session, lo: Loading) -> None:
+    p = plan_of(db, lo)
+    if p is not None:
+        raise BusinessError(f"{lo.number} is saved as vehicle plan #{p.id} - cancel the plan (Planned Loads) to change "
+                            "the load")
+
+
 def summary(db: Session, lo: Loading) -> list[dict]:
     """Per invoice on the loading: {invoice, scanned, total, complete, short}."""
     per: "OrderedDict[int, dict]" = OrderedDict()
@@ -118,6 +134,7 @@ def scan(db: Session, user: User, lo: Loading, code: str) -> dict:
     if not user.can("case.print"):
         raise BusinessError("You are not authorised to load vehicles")
     _require_open(lo)
+    _require_unplanned(db, lo)
     raw = (code or "").strip()
     case, res, msg = _find(db, user, raw)
     if case is None:
@@ -167,6 +184,7 @@ def remove(db: Session, user: User, lo: Loading, code: str) -> dict:
     if not user.can("case.print"):
         raise BusinessError("You are not authorised to load vehicles")
     _require_open(lo)
+    _require_unplanned(db, lo)
     raw = (code or "").strip()
     case, res, msg = _find(db, user, raw)
     if case is None:
@@ -187,6 +205,7 @@ def take_off(db: Session, user: User, lo: Loading, invoice_id: int) -> int:
     if not user.can("case.print"):
         raise BusinessError("You are not authorised to load vehicles")
     _require_open(lo)
+    _require_unplanned(db, lo)
     cartons = [c for c in _on(db, lo) if c.invoice_id == invoice_id]
     if not cartons:
         raise BusinessError("That invoice is not on this loading")
@@ -202,6 +221,7 @@ def cancel(db: Session, user: User, lo: Loading, reason: str | None = None) -> i
     if not user.can("load.plan"):
         raise BusinessError("Only the Depot Manager can cancel a loading")
     _require_open(lo)
+    _require_unplanned(db, lo)
     cartons = _on(db, lo)
     for c in cartons:
         _take_back(c, lo)
@@ -216,6 +236,7 @@ def let_go_short(db: Session, user: User, lo: Loading, invoice_id: int, reason: 
     if not user.can("load.plan") or not user.can("exception.approve"):
         raise BusinessError("Only the Depot Manager can let an invoice go short")
     _require_open(lo)
+    _require_unplanned(db, lo)
     if len((reason or "").strip()) < 5:
         raise BusinessError("Give the reason (at least 5 characters) - it is written to the audit log")
     row = next((r for r in summary(db, lo) if r["invoice"].id == invoice_id), None)
@@ -317,6 +338,9 @@ def waiting(db: Session, user: User) -> "OrderedDict[str, dict]":
 
 def banners(db: Session, user: User, lo: Loading) -> list[str]:
     """Open loading has an invoice for an area that also has waiting cartons: tell the loader."""
+    p = plan_of(db, lo)
+    head = [f"Saved as vehicle plan #{p.id}: an operator or the Depot Manager makes the gate pass from Planned Loads. "
+            "Cancel the plan there to change this load."] if p else []
     wait = waiting(db, user)
     areas = {r["invoice"].location.name if r["invoice"].location else "No area" for r in summary(db, lo)}
     out = []
@@ -327,7 +351,7 @@ def banners(db: Session, user: User, lo: Loading) -> list[str]:
             n = len(g["invoices"])
             out.append(f"Also waiting for {area}: {n} invoice{'s' if n != 1 else ''}, {g['cartons']} "
                        f"carton{'s' if g['cartons'] != 1 else ''}{left}. Scan them to load.")
-    return out
+    return head + out
 
 
 # ----------------------------------------------------------------------------- garage default

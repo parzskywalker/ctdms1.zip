@@ -9,10 +9,11 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import DispatchMode, Invoice, LoadPlan, OutsideAuto, Transporter, User, utcnow
+from app.models import DispatchMode, Invoice, Loading, LoadPlan, OutsideAuto, Transporter, User, utcnow
 from app.security.auth import csrf_protect, require
 from app.services import audit
 from app.services import dispatch_service as ds
+from app.services import loading_service as ls
 from app.services.errors import BusinessError
 from app.services.scope import can_see_invoice, visible_cfas
 from app.services.utils import safe_int
@@ -75,6 +76,11 @@ def save(request: Request, form=Depends(get_form), db: Session = Depends(get_db)
                                 ", ".join(i.invoice_no for i in invs if i.id in held))
         fields = {k: form.get(k) for k in KEEP if form.get(k)}
         fields.update({f"cases_{i}": form.get(f"cases_{i}") for i in ids if form.get(f"cases_{i}")})
+        if form.get("loading_id"):  # v1.9: saved from a Loading - the plan carries the scanned vehicle
+            lo = ls.precheck(db, user, safe_int(form.get("loading_id")))
+            if ls.plan_of(db, lo):
+                raise BusinessError(f"{lo.number} is already saved as a vehicle plan")
+            fields["loading_id"] = str(lo.id)
         req = _request_from(_Form(fields))
         req.cases = {i: fields.get(f"cases_{i}") for i in ids}
         _, _, problems = ds.plan_gatepass(db, user, invs, req)  # the same checks the gatepass will face
@@ -131,7 +137,11 @@ def make(plan_id: int, request: Request, db: Session = Depends(get_db), user: Us
         flash(request, f"Plan #{p.id} is not open any more (already made or cancelled).", "warn")
         return redirect("/load-plans")
     try:
-        slip = ds.create_gatepass(db, user, _invoices(db, user, p.invoice_ids), _stored_request(p), plan=p)
+        lid = safe_int((p.fields or {}).get("loading_id"))
+        lo = db.get(Loading, lid) if lid else None
+        slip = ds.create_gatepass(db, user, _invoices(db, user, p.invoice_ids), _stored_request(p), plan=p, loading=lo)
+        if lo is not None:
+            ls.link_slip(db, user, lo, slip)
     except BusinessError as e:
         db.rollback()
         flash(request, f"Plan #{p.id} cannot be made into a gatepass: {e.message.replace('Cannot generate gatepass: ', '')}. "
