@@ -110,12 +110,12 @@ def test_default_role_permissions_match_the_brief():
 
 # ------------------------------------------------------------------------------- menus
 EXPECTED_GROUPS = {
-    "ADMIN": ["Dashboard", "Operations", "Dispatch desk", "Approvals", "Accounts", "Master Settings", "Reports & MIS",
+    "ADMIN": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Approvals", "Accounts", "Master Settings", "Reports & MIS",
               "Administration", "Help"],
     "MANAGEMENT": ["Dashboard", "Operations", "Dispatch Monitoring", "Reports & MIS", "Help"],
     "ACCOUNTS": ["Dashboard", "Operations", "Dispatch Monitoring", "Approvals", "Accounts", "Reports & MIS", "Help"],
-    "CFA_MANAGER": ["Dashboard", "Operations", "Dispatch desk", "Approvals", "Operational Reports", "Help"],
-    "DISPATCH_OPERATOR": ["Dashboard", "Operations", "Dispatch desk", "Help"],
+    "CFA_MANAGER": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Approvals", "Operational Reports", "Help"],
+    "DISPATCH_OPERATOR": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Help"],
     "CHECKER": ["Operations", "Dispatch Monitoring", "Approvals", "Accounts", "Help"],
     "VIEWER": ["Dashboard", "Operations", "Dispatch Monitoring", "Help"],
 }

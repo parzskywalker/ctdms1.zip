@@ -91,6 +91,17 @@ env.globals.update(app_version=__version__, InvoiceStatus=InvoiceStatus)
 # The routes check the same permissions on the server; hiding is only the first layer.
 NAV = [
     ("Dashboard", [("Dashboard", "/", "dashboard.view", "grid")]),
+    # v1.9.2 (owner, 30 Nov): the day's work in order, one place for every operator / Depot Manager / Admin.
+    # The same screens stay in their usual groups below; each step shows only to those allowed to do it.
+    ("Daily steps", [
+        ("1 · Import invoices", "/imports", "invoice.import", "upload"),
+        ("1 · Type an invoice", "/invoices/new", "invoice.import", "plus"),
+        ("2 · Print case labels", "/labels-desk", "case.print", "list"),
+        ("3 · Load the vehicle (scan)", "/loadings", "case.print", "truck"),
+        ("4 · Planned loads", "/load-plans", "dispatch.operate|load.plan", "list"),
+        ("5 · Gate pass (make / print)", "/gatepass", "dispatch.operate|load.plan", "clipboard"),
+        ("6 · Gate check (phone)", "/gate/phone", "gate.scan", "shield"),
+    ]),
     ("Operations", [  # first: invoices are imported before anything is dispatched (owner, 25 Nov)
         ("Add Invoice", "/invoices/new", "invoice.import", "plus"),
         ("Invoice Import", "/imports", "invoice.import", "upload"),

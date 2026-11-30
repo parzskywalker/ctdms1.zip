@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.2
+- New menu group "Daily steps" at the top (owner, 30 Nov): the day's work in order - 1 Import / type invoices, 2 Print case labels, 3 Load the vehicle (scan), 4 Planned loads, 5 Gate pass, 6 Gate check (phone). Each step shows only to those allowed to do it; the usual groups below are unchanged.
+
 ## 1.9.1
 - Loading screen scans with the phone camera too (Chrome on Android; starts by itself on a phone, button F7 on a PC, torch button); the same carton seen again within 3 seconds is ignored. The scanner gun keeps working as before.
 
