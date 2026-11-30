@@ -26,6 +26,8 @@
     ['F8', 'Gatepass / Print', 'Make the gatepass, or print it'],
     ['F10', 'Reports', 'Open the reports'],
     ['Esc', 'Back', 'Close a list, message or dialog; otherwise back one screen'],
+    ['Alt+M', 'Menu', 'Move in the left menu: ↑ ↓ move, Enter opens, a letter jumps, Esc goes back'],
+    ['Alt+B', 'Fold menu', 'Fold the left menu to icons for more room (again to open it)'],
   ];
   const LABEL = Object.fromEntries(KEYS.map(([k, l]) => [k, l]));
 
@@ -150,6 +152,67 @@
     if (!d) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key || '').toLowerCase() === 'd') { e.preventDefault(); d.focus(); return; }
     if (e.key === 'Enter' && e.target === d && !e.defaultPrevented) { e.preventDefault(); d.form.submit(); }
+  });
+
+  // ------------------------------------------------------------------ Alt+M = menu mode (v1.9.2, owner 30 Nov)
+  // The cursor goes into the left menu: Up / Down move, Home / End, Enter opens, a letter jumps to the next entry
+  // starting with it, Esc (or Alt+M again) goes back to where the cursor was.
+  let menuBack = null;
+  const menuLinks = () => $$('.side a').filter(visible);
+  const inMenu = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.side'));
+  function menuLeave() {
+    document.body.classList.toggle('menu-mode', false);
+    const b = menuBack; menuBack = null;
+    if (b && b.isConnected && b !== document.body) b.focus(); else if (document.activeElement) document.activeElement.blur();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key || '').toLowerCase() === 'm') {
+      e.preventDefault(); e.stopPropagation();
+      if (inMenu()) { menuLeave(); return; }
+      const links = menuLinks();
+      if (!links.length) return;
+      menuBack = document.activeElement;
+      document.body.classList.toggle('menu-mode', true);
+      (links.find((a) => a.classList.contains('active')) || links[0]).focus({preventScroll: true});
+      return;
+    }
+    if (!inMenu() || e.ctrlKey || e.altKey || e.metaKey) return;
+    const links = menuLinks(), i = links.indexOf(document.activeElement);
+    let to = null;
+    if (e.key === 'ArrowDown') to = links[Math.min(links.length - 1, i + 1)];
+    else if (e.key === 'ArrowUp') to = links[Math.max(0, i - 1)];
+    else if (e.key === 'Home') to = links[0];
+    else if (e.key === 'End') to = links[links.length - 1];
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); menuLeave(); return; }
+    else if (e.key.length === 1 && /\S/.test(e.key)) {
+      const c = e.key.toLowerCase(), n = links.length;
+      for (let k = 1; k <= n && !to; k++) {
+        const a = links[(i + k) % n];
+        if (text(a).replace(/^[\d\s·]+/, '').toLowerCase().startsWith(c)) to = a;   // "3 · Load" jumps on L
+      }
+    } else return;
+    e.preventDefault(); e.stopPropagation();
+    if (to) {   // only the menu scrolls, never the page behind it
+      to.focus({preventScroll: true});
+      const s = to.closest('.side'), r = to.getBoundingClientRect(), b = s.getBoundingClientRect();
+      if (r.top < b.top + 6) s.scrollTop += r.top - b.top - 6; else if (r.bottom > b.bottom - 6) s.scrollTop += r.bottom - b.bottom + 6;
+    }
+  }, true);
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (!inMenu()) { document.body.classList.toggle('menu-mode', false); menuBack = null; }
+  }, 0));
+
+  // ------------------------------------------------------------------ Alt+B = fold the menu to icons and back (v1.9.2)
+  function foldMenu() {
+    const on = !document.body.classList.contains('side-mini');
+    document.body.classList.toggle('side-mini', on);
+    try { localStorage.setItem('ctdms.sideMini', on ? '1' : '0'); } catch (e) {}
+    const b = $('#side-fold'); if (b) { b.innerHTML = on ? '&raquo;' : '&laquo;'; b.title = (on ? 'Open the menu' : 'Fold the menu to icons') + ' (Alt+B)'; }
+  }
+  const fb = $('#side-fold');
+  if (fb) { fb.addEventListener('click', foldMenu); if (document.body.classList.contains('side-mini')) fb.innerHTML = '&raquo;'; }
+  document.addEventListener('keydown', (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key || '').toLowerCase() === 'b') { e.preventDefault(); foldMenu(); }
   });
 
   // ------------------------------------------------------------------ Enter = next field (ERP style)

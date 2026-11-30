@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.9.2
+- Alt+M menu mode (arrows move, Enter opens, a letter jumps, Esc back); Alt+B folds the menu to icons. Cleaner, more professional look on every screen (menu icons, quieter tables, one button style, search with a magnifier, initial badge). Pressed buttons show "Working..." until the page answers; messages pop up bottom-right (green ones close by themselves, red ones stay; Esc closes); two-way switches for Tulsyan / Plain and Scan on / Take off; in-page confirm for Take off, Cancel loading and Cancel plan; empty lists say what to do next.
 - New menu group "Daily steps" at the top (owner, 30 Nov): the day's work in order - 1 Import / type invoices, 2 Print case labels, 3 Load the vehicle (scan), 4 Planned loads, 5 Gate pass, 6 Gate check (phone). Each step shows only to those allowed to do it; the usual groups below are unchanged.
 
 ## 1.9.1

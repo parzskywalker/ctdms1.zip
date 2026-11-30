@@ -30,7 +30,7 @@
         <td><input type="checkbox" name="ids" value="{{ i.id }}" form="tick-form" aria-label="Tick {{ i.invoice_no }}"></td>
         <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
-        <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" data-plain-toggle title="Switch Tulsyan / Plain">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
+        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %} data-plain-toggle{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %} data-plain-toggle{% endif %}>Plain</button></span></td>
         <td class="num">{{ i.boxes if i.boxes is not none else '—' }}</td>
         <td>
         {% if st %}
@@ -66,7 +66,7 @@
       <tr>
         <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
-        <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" title="Switch Tulsyan / Plain (reprint after switching)">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
+        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %}{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %}{% endif %}>Plain</button></span></td>
         <td class="num">{{ state[i.id].total }}</td>
         <td>{% if can_reprint %}<a class="btn btn-sm" href="/labels-desk/{{ i.id }}/print">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}{% if clubs.get(i.id) %} <button class="btn btn-sm" type="submit" form="unclub-form" name="id" value="{{ clubs[i.id].id }}" data-confirm="Un-club these invoices? The club's carton labels become void.">Un-club</button>{% endif %}</td>
       </tr>
@@ -75,7 +75,7 @@
       <tr>
         <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">gate pass {{ g.slip.dispatch_no }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
-        <td><button class="btn btn-sm" type="submit" form="plain-form" name="id" value="{{ i.id }}" title="Switch Tulsyan / Plain (reprint after switching)">{{ 'Plain' if plain[i.id] else 'Tulsyan' }}</button></td>
+        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %}{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %}{% endif %}>Plain</button></span></td>
         <td class="num">{{ g.n }}</td>
         <td>{% if can_reprint %}<a class="btn btn-sm" href="/gatepass/{{ g.slip.id }}/labels?show=all&from={{ g.lo }}&to={{ g.hi }}">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}</td>
       </tr>

@@ -18,17 +18,19 @@
   <span class="trn-banner-r">your own practice copy · nothing reaches live data · <a href="/training">Lessons</a></span></div>
 {% endif %}
 {% if user %}
+{% from "_icons.html" import icon as svg_icon %}
 <div class="app">
   <aside class="side">
     <div class="brand">
       <img class="logo" src="/static/brand/ctdms_icon_on_dark.svg?v={{ app_version }}" alt="">
       <div><b>CTDMS</b><span>Transport &amp; Dispatch</span></div>
+      <button type="button" class="side-fold" id="side-fold" title="Fold the menu to icons (Alt+B)" aria-label="Fold the menu">&laquo;</button>
     </div>
     {% for group, items in nav %}
       <div class="group">
         <div>{{ group }}</div>
         {% for label, url, icon in items %}
-          <a href="{{ url }}" class="{% if url == active_url %}active{% endif %}">{{ label }}</a>
+          <a href="{{ url }}" class="{% if url == active_url %}active{% endif %}" title="{{ label }}">{{ svg_icon(icon) }}<span>{{ label }}</span></a>
         {% endfor %}
       </div>
     {% endfor %}
@@ -38,6 +40,9 @@
      it would restart at the top on each click. Restored here, before the first paint, from this tab's session
      storage; saved on every scroll (covers clicks, F3, form posts, Back / Forward, reload). Then the selected
      entry is brought into view only if it is hidden. */
+  (function () {   /* v1.9.2: the menu stays folded to icons if the user folded it (Alt+B) */
+    try { if (localStorage.getItem('ctdms.sideMini') === '1') document.body.classList.add('side-mini'); } catch (e) {}
+  })();
   (function () {
     var s = document.querySelector('.side');
     if (!s) return;
@@ -74,6 +79,7 @@
         <button class="btn btn-sm" type="submit">Switch</button>
       </form>
       {% endif %}
+      <div class="avatar" aria-hidden="true">{{ (user.full_name or user.username)[:1]|upper }}</div>
       <div class="who">
         <b>{{ user.full_name }}</b>
         <small>{{ user.role.name }}{% if not user.all_cfas %} · {% if user.active_cfa %}{% for c in user.cfas if c.id == user.active_cfa %}{{ c.code }}{% endfor %}{% else %}{{ user.cfas|map(attribute='code')|join(', ') or 'no depot assigned' }}{% endif %}{% endif %}</small>
@@ -82,9 +88,10 @@
       <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-sm" type="submit">Sign out</button></form>
     </header>
     <main class="content">
+      {% if flashes %}<div class="toasts" role="status" aria-live="polite">{# v1.9.2: messages float bottom-right and stay in view #}
       {% for f in flashes %}
-        <div class="alert alert-{{ f.k }}">{{ f.m }}</div>
-      {% endfor %}
+        <div class="alert alert-{{ f.k }}">{{ f.m }}<button type="button" class="toast-x" aria-label="Close message" title="Close (Esc)">&times;</button></div>
+      {% endfor %}</div>{% endif %}
       {% block content %}{% endblock %}
     </main>
     {% if can('mis.view') or can('report.view') %}<a id="kb-reports" href="/reports" hidden tabindex="-1" data-key-label="Reports">Reports</a>{% endif %}

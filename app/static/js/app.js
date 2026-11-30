@@ -45,16 +45,40 @@
     f.addEventListener('submit', () => setTimeout(() => window.location.reload(), 1500));
   });
 
-  // Double-submit protection
+  // Double-submit protection; v1.9.2: the pressed button says "Working…" with a spinner until the page answers
+  function working(b, on) {
+    if (on && !b.classList.contains('is-working')) {
+      b.dataset.label = b.innerHTML; b.classList.add('is-working');
+      b.innerHTML = '<span class="spin" aria-hidden="true"></span>Working…';
+    } else if (!on && b.classList.contains('is-working')) {
+      b.classList.remove('is-working'); b.innerHTML = b.dataset.label;
+    }
+  }
   $$('form').forEach((f) => {
     if (f.hasAttribute('data-allow-resubmit') || f.target === '_blank') return;
-    f.addEventListener('submit', () => {
+    f.addEventListener('submit', (e) => {
+      const pressed = e.submitter || $('button[type=submit], button:not([type])', f);
       $$('button[type=submit], button:not([type])', f).forEach((b) => {
-        setTimeout(() => { b.disabled = true; }, 0);
-        setTimeout(() => { b.disabled = false; }, 8000);
+        setTimeout(() => { b.disabled = true; if (b === pressed) working(b, true); }, 0);
+        setTimeout(() => { b.disabled = false; working(b, false); }, 8000);
       });
     });
   });
+  // Back / Forward brings a page from the browser's memory: never leave a button stuck on "Working…"
+  window.addEventListener('pageshow', () => $$('.is-working').forEach((b) => { b.disabled = false; working(b, false); }));
+
+  // v1.9.2 pop-up messages: green / blue ones close by themselves after 7 s; red and orange ones stay until closed
+  // (x, or Esc - Esc closes a message first and only then goes back a screen)
+  const closeToast = (a) => { a.classList.add('gone'); setTimeout(() => a.remove(), 200); };
+  $$('.toasts .alert').forEach((a) => {
+    a.querySelector('.toast-x').addEventListener('click', () => closeToast(a));
+    if (/alert-(success|info)/.test(a.className)) setTimeout(() => closeToast(a), 7000);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.kb-layer')) return;
+    const open = $$('.toasts .alert:not(.gone)');
+    if (open.length) { e.preventDefault(); e.stopImmediatePropagation(); closeToast(open[open.length - 1]); }
+  }, true);
 
   // Confirmation that needs a typed reason: <button data-reason-for="#field">
   $$('[data-require-reason]').forEach((b) => {

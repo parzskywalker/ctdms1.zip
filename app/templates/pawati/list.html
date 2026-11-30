@@ -19,7 +19,7 @@
         <td class="small">{% if p.received_at %}<span class="badge b-ACTIVE">received</span> {{ p.received_at|dt }} <span class="muted">({{ 'LR entered' if p.received_via == 'LR' else 'ticked' }})</span>{% elif p.status == 'PRINTED' and p.slip.gate_out_at and can('pawati.receive') %}
           <form method="post" action="/pawati/{{ p.id }}/receive" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-sm" type="submit">Received</button></form>{% else %}<span class="muted">—</span>{% endif %}</td>
         <td class="small"><a href="/gatepass/{{ p.slip_id }}">gatepass</a>{% if p.status != 'CANCELLED' and can('exception.approve') %}<br><a href="/gatepass/{{ p.slip_id }}">Change garage</a>{% endif %}</td></tr>
-    {% else %}<tr><td colspan="13" class="empty">Nothing here.</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="13" class="empty"><b>No Garage Pawati for this filter.</b><br>A Pawati is made with each gate pass that goes to a garage.</td></tr>{% endfor %}</tbody>
   </table></div>
   {% if can('pawati.print') and rows %}<div class="sticky-bar"><input type="text" name="reason" placeholder="Reason (needed only for a reprint)" style="max-width:300px"><button class="btn btn-primary" type="submit">Print the ticked ones (4 per A4)</button></div>{% endif %}
 </form>

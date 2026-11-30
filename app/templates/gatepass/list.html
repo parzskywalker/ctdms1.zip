@@ -37,7 +37,7 @@
         <td class="small">{% if s.id in lr_missing %}{% if lr_missing[s.id] %}<span class="pos">{{ lr_missing[s.id] }} missing</span>{% else %}<span class="neg">complete</span>{% endif %}{% else %}—{% endif %}</td>
         <td>{{ badge(s.state, {'VOID': 'Void', 'DISPATCHED': 'Gone out', 'SLIP_PRINTED': 'Printed', 'SLIP_GENERATED': 'Not printed'}[s.state]) }}</td>
       </tr>
-    {% else %}<tr><td colspan="9" class="empty">No gatepasses for this filter.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="9" class="empty"><b>No gate passes for this filter.</b><br>Clear the filter, or make one from <a href="/loadings">Load the vehicle</a>.</td></tr>{% endfor %}
     </tbody>
   </table></div>
   {{ pager(page, pages, total, qs) }}

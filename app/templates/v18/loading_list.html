@@ -22,7 +22,7 @@
       <tr><td class="nowrap"><a href="/loadings/{{ lo.id }}"><b>{{ lo.number }}</b></a></td><td class="mono">{{ lo.vehicle_no }}</td>
         <td class="num">{{ counts[lo.id] }}</td><td>{{ lo.created_by.full_name }}</td><td class="nowrap">{{ lo.created_at|dt }}</td></tr>
     {% else %}
-      <tr><td colspan="5" class="empty">No vehicle is being loaded.</td></tr>
+      <tr><td colspan="5" class="empty"><b>No vehicle is being loaded.</b><br>Type the vehicle number above and press <kbd>Enter</kbd> to start scanning its cartons.</td></tr>
     {% endfor %}
     </tbody>
   </table>

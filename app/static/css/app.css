@@ -468,3 +468,137 @@ body.trn-on.trn-nopanel .app { margin-right: 0; }
 .eff-add { color: var(--ok, #1a7f37); }
 .eff-del { color: var(--err); }
 .eff-h { font-weight: 650; margin: 8px 0 2px; }
+
+/* ======================================================================================================
+   v1.9.2 professional finish (owner, 30 Nov): one calmer, more consistent look on every screen.
+   Only colours, spacing, type and small details change here - no screen loses or moves a control.
+   ====================================================================================================== */
+:root {
+  --bg: #f4f6f9; --line: #e2e7ee; --line-2: #edf1f5; --surface-2: #f8fafc;
+  --side: #0e1d30; --side-active: #1b3352; --side-ink: #c3cfdd; --side-muted: #7489a2;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 1px 1px rgba(15, 23, 42, .03);
+  --shadow-hover: 0 4px 12px rgba(15, 23, 42, .08);
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+h1 { font-size: 22px; font-weight: 700; letter-spacing: -.2px; }
+h2 { font-size: 16.5px; letter-spacing: -.1px; }
+
+/* thin, quiet scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #c5ced9 transparent; }
+.side { scrollbar-color: #2a4260 transparent; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #c5ced9; border-radius: 9px; border: 2px solid transparent; background-clip: padding-box; }
+.side::-webkit-scrollbar-thumb { background: #2a4260; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* side menu: icons, calmer groups, clear "you are here" */
+.side .brand { padding: 18px 18px 16px; }
+.side .group { padding: 16px 12px 2px; }
+.side .group > div { font-size: 10.5px; letter-spacing: 1.1px; padding: 0 10px 6px; color: var(--side-muted); }
+.side a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; font-size: 13px; margin: 1px 0; transition: background .12s, color .12s; }
+.side a .ico { width: 17px; height: 17px; flex: none; opacity: .7; }
+.side a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side a:hover .ico, .side a.active .ico { opacity: 1; }
+.side a.active { background: var(--side-active); box-shadow: inset 3px 0 0 #4f9cf9; }
+body.menu-mode .side { box-shadow: inset -3px 0 0 #4f9cf9; }
+body.menu-mode .side a:focus { background: #23436b; color: #fff; outline: 2px solid #4f9cf9; outline-offset: -2px; box-shadow: none; }
+
+/* top bar: search with a magnifier, initial badge, quieter account buttons */
+.topbar { height: 58px; padding: 0 24px; box-shadow: 0 1px 0 rgba(15, 23, 42, .02); }
+.quick input { width: 320px; padding-left: 34px; border-radius: 8px; background: #f6f8fb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E") no-repeat 11px center / 15px; border-color: var(--line); }
+.quick input:focus { background-color: #fff; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13.5px; flex: none; }
+.topbar .who b { font-size: 13px; font-weight: 650; }
+.topbar .btn-sm { background: transparent; border-color: transparent; color: var(--ink-2); }
+.topbar .btn-sm:hover { background: var(--surface-2); border-color: var(--line); }
+
+/* page: more air, steadier headings */
+.content { padding: 24px 28px 48px; }
+.page-head { margin-bottom: 18px; }
+.page-head .sub { font-size: 13.5px; margin-top: 4px; max-width: 80ch; }
+.crumbs { font-size: 12px; margin-bottom: 6px; }
+
+/* cards and figures */
+.card { border-color: var(--line); padding: 18px 20px; margin-bottom: 18px; }
+.card.flush > .card-head { padding: 14px 18px 2px; }
+.card-head h2, .card-head h3 { font-size: 15px; font-weight: 650; }
+.grid { gap: 18px; }
+.kpis { gap: 14px; }
+.kpi { padding: 14px 16px; transition: box-shadow .15s, border-color .15s; }
+.kpi .lbl { font-size: 11px; letter-spacing: .7px; }
+.kpi .val { font-size: 25px; letter-spacing: -.3px; margin-top: 4px; }
+a.kpi:hover { box-shadow: var(--shadow-hover); border-color: #c9d4e1; }
+
+/* tables: quiet headers, roomy rows, steady hover */
+table.data { font-size: 13.2px; }
+table.data th, table.data td { padding: 9px 12px; border-bottom-color: var(--line-2); }
+table.data thead th { background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .55px; border-bottom: 1px solid var(--line); }
+table.data tbody tr:hover td { background: #f5f8fc; }
+table.data tbody tr:last-child td { border-bottom: 0; }
+.empty { padding: 36px 20px; }
+
+/* buttons and fields: one height, one radius, gentle motion */
+.btn { border-radius: 8px; min-height: 36px; padding: 7px 14px; border-color: #d3dae4; transition: background .12s, border-color .12s, box-shadow .12s; }
+.btn:hover { border-color: #b9c4d3; }
+.btn-primary, .btn-open { box-shadow: 0 1px 2px rgba(15, 23, 42, .12), inset 0 1px 0 rgba(255, 255, 255, .08); }
+.btn-primary:hover, .btn-open:hover { background: #18405f; border-color: #18405f; }
+.btn-sm { min-height: 30px; padding: 4px 10px; border-radius: 7px; }
+.btn-lg { min-height: 44px; border-radius: 9px; }
+input[type=text], input[type=password], input[type=number], input[type=date], input[type=time], input[type=email], input[type=search], input:not([type]), select, textarea {
+  border-color: #d1d8e2; border-radius: 8px; min-height: 38px; transition: border-color .12s;
+}
+input:hover:not(:focus), select:hover:not(:focus), textarea:hover:not(:focus) { border-color: #b7c2d0; }
+label { font-size: 12.5px; color: var(--ink-2); }
+.filters { padding: 12px 14px; gap: 10px 12px; }
+.filters input, .filters select { min-height: 34px; }
+
+/* status pills and notices */
+.badge { padding: 2px 9px; font-size: 11.5px; letter-spacing: .1px; }
+.alert { border-radius: 9px; padding: 11px 15px; }
+.tabs a { padding: 9px 16px; }
+.keybar { padding: 5px 14px; }
+@media (max-width: 1024px) { .quick input { width: 200px; } .content { padding: 18px 16px 40px; } }
+@media (max-width: 720px) { .content { padding: 14px 12px 30px; } .avatar { display: none; } }
+
+/* v1.9.2 working state: spinner on the pressed button until the page answers */
+.btn.is-working, button.is-working { opacity: 1 !important; cursor: progress; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: spin .7s linear infinite; margin-right: 2px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* v1.9.2 pop-up messages, bottom right above the key bar */
+.toasts { position: fixed; right: 20px; bottom: calc(var(--kbh, 34px) + 16px); z-index: 60; display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100vw - 32px)); }
+.toasts .alert { margin: 0; padding: 12px 40px 12px 15px; position: relative; box-shadow: 0 8px 24px rgba(15, 23, 42, .16); animation: toastIn .18s ease-out; transition: opacity .2s, transform .2s; }
+.toasts .alert.gone { opacity: 0; transform: translateY(6px); }
+.toast-x { position: absolute; top: 6px; right: 8px; border: 0; background: transparent; font-size: 20px; line-height: 1; color: inherit; opacity: .6; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.toast-x:hover { opacity: 1; background: rgba(15, 23, 42, .06); }
+@keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
+
+/* v1.9.2 two-way switch: both choices visible, the current one filled */
+.seg { display: inline-flex; border: 1px solid #d3dae4; border-radius: 8px; overflow: hidden; background: #fff; vertical-align: middle; }
+.seg button { font: inherit; font-size: 12px; font-weight: 600; border: 0; background: transparent; color: var(--ink-2); padding: 4px 11px; min-height: 28px; cursor: pointer; }
+.seg button + button { border-left: 1px solid #d3dae4; }
+.seg button:hover:not(:disabled):not(.on) { background: var(--surface-2); }
+.seg button.on { background: var(--brand); color: #fff; cursor: default; }
+.seg button:disabled { opacity: 1; }
+.seg.seg-lg button { font-size: 13px; padding: 7px 16px; min-height: 36px; }
+.ld #rm.on { background: #b91c1c; }
+
+/* v1.9.2 empty lists say what to do next */
+.empty b { display: block; color: var(--ink-2); font-size: 14px; margin-bottom: 2px; }
+
+/* v1.9.2 fold-away menu (Alt+B): icons only, the name shows on hover */
+.side .brand { position: relative; }
+.side-fold { margin-left: auto; background: transparent; border: 1px solid rgba(255, 255, 255, .12); color: var(--side-ink); border-radius: 6px; width: 26px; height: 26px; cursor: pointer; font-size: 14px; line-height: 1; }
+.side-fold:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+@media (min-width: 1025px) {
+  body.side-mini .app { grid-template-columns: 64px 1fr; }
+  body.side-mini .side .brand { flex-direction: column; padding: 14px 8px; gap: 8px; }
+  body.side-mini .side .brand > div, body.side-mini .side .group > div, body.side-mini .side a span { display: none; }
+  body.side-mini .side-fold { margin: 0; }
+  body.side-mini .side .group { padding: 8px 10px 0; border-top: 1px solid rgba(255, 255, 255, .06); }
+  body.side-mini .side .group:first-of-type { border-top: 0; }
+  body.side-mini .side a { justify-content: center; padding: 8px 0; }
+  body.side-mini .side a .ico { width: 19px; height: 19px; }
+}

@@ -16,7 +16,7 @@
         <td class="num">{{ p.invoice_ids|length }}</td><td class="num">{{ s.cases }}</td><td class="nowrap">{{ p.planned_at|dt }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="empty">No vehicle plan waiting.{% if can('load.plan') %} Plan one from <a href="/ready-to-load">Ready to Load</a>.{% endif %}</td></tr>
+      <tr><td colspan="7" class="empty"><b>No vehicle plan waiting.</b><br>A scanned vehicle saved with <i>Save as plan for an operator</i> appears here.{% if can('load.plan') %} Plan one from <a href="/ready-to-load">Ready to Load</a>.{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>

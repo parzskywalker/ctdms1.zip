@@ -44,7 +44,7 @@
           <td>{{ i.transporter.name if i.transporter else (i.outside_auto.name if i.outside_auto else '') }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="15" class="empty">No invoices match the filter.</td></tr>
+        <tr><td colspan="15" class="empty"><b>No invoices match the filter.</b><br>Clear the filter, or <a href="/imports">import</a> / <a href="/invoices/new">type</a> today's invoices.</td></tr>
       {% endfor %}
       </tbody>
       {% if rows %}

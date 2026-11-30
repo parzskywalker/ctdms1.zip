@@ -42,7 +42,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf }}">
   <label for="cancel-reason">Cancel this plan (Depot Manager) - reason</label>
   <div class="row"><input type="text" id="cancel-reason" name="reason" maxlength="200" required style="flex:1">
-  <button class="btn btn-danger" type="submit">Cancel plan</button></div>
+  <button class="btn btn-danger" type="submit" data-require-reason="[name=reason]" data-confirm="Cancel vehicle plan #{{ p.id }}? Its invoices become free again." data-confirm-yes="Cancel plan">Cancel plan</button></div>
   <p class="small muted" style="margin-bottom:0">The invoices go back to Ready to Load.</p>
 </form>
 {% endif %}
