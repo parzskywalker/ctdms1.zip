@@ -73,10 +73,6 @@ def test_club_refusals(v18, api, db):  # noqa: F811
         cs.club_invoices(db, adm, [a, b], 2)
     with pytest.raises(BusinessError, match="at least 2"):
         cs.club_invoices(db, adm, [a], 2)
-    c = _inv(db, api)
-    cs.label_invoice(db, adm, c, 2)
-    with pytest.raises(BusinessError, match="already has its labels"):
-        cs.club_invoices(db, adm, [a, c], 2)
     d = _inv(db, api)
     cs.club_invoices(db, adm, [a, d], 2)
     e = _inv(db, api)
@@ -84,6 +80,33 @@ def test_club_refusals(v18, api, db):  # noqa: F811
         cs.club_invoices(db, adm, [a, e], 2)
     with pytest.raises(BusinessError, match="clubbed"):
         cs.label_invoice(db, adm, d, 2)
+
+
+def test_club_after_own_labels_unprinted_dropped_printed_needs_reason(v18, api, web, db):  # noqa: F811
+    adm = _adm(db)
+    a, b = _inv(db, api), _inv(db, api)
+    old_a = [c.case_code for c in cs.label_invoice(db, adm, a, 2)]
+    cs.record_invoice_print(db, adm, a, result="FAILED")             # print started, staff pressed No
+    db.commit()
+    page = web("admin").post("/labels-desk/club", data={"ids": [a.id, b.id]}).text
+    assert "were never printed" in page and 'name="reason"' not in page
+    g = cs.club_invoices(db, adm, [a, b], 3)                          # unprinted numbers dropped, no reason asked
+    assert len(cs.label_first_cartons(db, a.id)) == 3
+    assert all(c.status == CaseStatus.VOID for c in db.scalars(select(DispatchCase).where(DispatchCase.case_code.in_(old_a))))
+    cs.unclub(db, adm, g)
+    c, d = _inv(db, api), _inv(db, api)
+    cs.label_invoice(db, adm, c, 2)
+    cs.record_invoice_print(db, adm, c, result="PRINTED")             # real stickers on the cartons
+    db.commit()
+    page = web("admin").post("/labels-desk/club", data={"ids": [c.id, d.id]}).text
+    assert "already printed" in page and 'name="reason"' in page
+    with pytest.raises(BusinessError, match="give the reason"):
+        cs.club_invoices(db, adm, [c, d], 2)
+    g = cs.club_invoices(db, adm, [c, d], 2, reason="same box packed for both")
+    assert len(cs.label_first_cartons(db, c.id)) == 2 and cs.active_group(db, d) is g
+    db.flush()
+    log = db.scalar(select(AuditLog).where(AuditLog.action == "INVOICES_CLUBBED").order_by(AuditLog.id.desc()))
+    assert log.reason == "same box packed for both" and c.invoice_no in json.dumps(log.details)
 
 
 def test_unclub_voids_the_cartons_and_frees_the_invoices(v18, api, db):  # noqa: F811

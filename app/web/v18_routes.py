@@ -122,14 +122,19 @@ def labels_club_form(request: Request, form=Depends(get_form), db: Session = Dep
         if len({i.customer_id for i in invs}) > 1:
             raise BusinessError("Club only invoices of one customer")
         for inv in invs:
-            if cs.active_group(db, inv) or cs.label_first_cartons(db, inv.id):
-                raise BusinessError(f"Invoice {inv.invoice_no} already has its labels or is clubbed")
+            if cs.active_group(db, inv):
+                raise BusinessError(f"Invoice {inv.invoice_no} is already clubbed - un-club it first")
     except BusinessError as e:
         flash(request, e.message, "error")
         return redirect("/labels-desk")
     boxes = [i.boxes for i in invs]
+    # v1.9.5: own labels already made - unprinted ones are simply dropped, printed ones need a reason
+    own = {i.id: cs.label_first_cartons(db, i.id) for i in invs}
+    printed = [i.invoice_no for i in invs if any(c.status != CaseStatus.LABEL_PENDING for c in own[i.id])]
+    unprinted = [i.invoice_no for i in invs if own[i.id] and i.invoice_no not in printed]
     return render(request, "v18/club.html", {"title": "Club invoices", "invs": invs, "ids": ids,
-                                             "default": sum(boxes) if all(boxes) else ""})
+                                             "default": sum(boxes) if all(boxes) else "",
+                                             "printed": printed, "unprinted": unprinted})
 
 
 @router.post("/labels-desk/club/make")
@@ -137,7 +142,8 @@ def labels_club_make(request: Request, form=Depends(get_form), db: Session = Dep
                      user: User = Depends(require("case.print"))):
     ids = [i for i in dict.fromkeys(safe_int(x) for x in (form.get("ids") or "").split(",")) if i]
     try:
-        g = cs.club_invoices(db, user, [_inv(db, user, i) for i in ids], safe_int(form.get("count")) or 0)
+        g = cs.club_invoices(db, user, [_inv(db, user, i) for i in ids], safe_int(form.get("count")) or 0,
+                             reason=form.get("reason"))
     except BusinessError as e:
         db.rollback()
         flash(request, e.message, "error")

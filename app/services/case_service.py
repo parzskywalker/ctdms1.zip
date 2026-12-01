@@ -249,9 +249,11 @@ def invoice_numbers_text(nos: list[str]) -> str:
     return ", ".join(nos[:5]) + f" +{len(nos) - 5} more"
 
 
-def club_invoices(db: Session, user: User, invs: list[Invoice], count: int) -> CaseGroup:
+def club_invoices(db: Session, user: User, invs: list[Invoice], count: int, reason: str | None = None) -> CaseGroup:
     """Labels for several invoices of ONE customer packed in the same cartons: `count` cartons, each labelled with every
-    invoice number. Before any gate pass; the invoices then move to the vehicle together."""
+    invoice number. Before any gate pass; the invoices then move to the vehicle together.
+    v1.9.5: an invoice's own labels are made void here - unprinted ones (print answered No) silently, printed ones only
+    with a reason (the old stickers come off the cartons)."""
     from app.models import InvoiceStatus
     if not user.can("case.print"):
         raise BusinessError("You are not authorised to print case labels")
@@ -260,15 +262,27 @@ def club_invoices(db: Session, user: User, invs: list[Invoice], count: int) -> C
         raise BusinessError("Tick at least 2 invoices to club")
     if len({i.customer_id for i in invs}) > 1:
         raise BusinessError("Club only invoices of one customer")
+    old: list[DispatchCase] = []
+    printed: list[str] = []
     for inv in invs:
         if inv.status not in InvoiceStatus.PRE_SLIP or inv.status == InvoiceStatus.CANCELLED:
             raise BusinessError(f"Invoice {inv.invoice_no} is already on a gatepass or closed")
         if active_group(db, inv):
             raise BusinessError(f"Invoice {inv.invoice_no} is already clubbed - un-club it first")
-        if label_first_cartons(db, inv.id):
-            raise BusinessError(f"Invoice {inv.invoice_no} already has its labels - club only invoices without labels")
+        own = label_first_cartons(db, inv.id)
+        if any(c.loading_id for c in own):
+            raise BusinessError(f"Invoice {inv.invoice_no}: its cartons are scanned onto a loading - "
+                                "take them off the loading first")
+        if any(c.status != CaseStatus.LABEL_PENDING for c in own):
+            printed.append(inv.invoice_no)
+        old += own
     if not count or count <= 0 or count > 5000:
         raise BusinessError("Enter the number of cartons (1 to 5000)")
+    if printed and len((reason or "").strip()) < 5:
+        raise BusinessError(f"Labels of {', '.join(printed)} are already printed: give the reason for clubbing "
+                            "(at least 5 characters) - those labels become void")
+    for c in old:
+        c.status = CaseStatus.VOID
     invs.sort(key=lambda i: (i.invoice_date, i.id))
     lead = invs[0]
     g = CaseGroup(customer_id=lead.customer_id, lead_invoice_id=lead.id, cartons=count, created_by_id=user.id)
@@ -285,8 +299,10 @@ def club_invoices(db: Session, user: User, invs: list[Invoice], count: int) -> C
     db.flush()
     nos = [i.invoice_no for i in invs]
     audit.log(db, user, "INVOICES_CLUBBED", MODULE, record_type="CaseGroup", record_id=g.id, ref=", ".join(nos)[:200],
+              reason=(reason or "").strip() or None,
               details={"invoices": nos, "cartons": count, "first": cartons[0].case_code, "last": cartons[-1].case_code,
-                       "customer": lead.customer.code})
+                       "customer": lead.customer.code, "voided_labels": [c.case_code for c in old][:200],
+                       "printed_before": printed})
     return g
 
 

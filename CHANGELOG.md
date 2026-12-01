@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.5
+- Club invoices: invoices whose own labels were made but never printed (print answered No) can now be clubbed - those carton numbers are dropped. Invoices whose labels are already printed can be clubbed with a reason; the old labels become void (tear them off). Cartons already scanned onto a loading are still refused. The reason and the voided labels are in the audit.
+
 ## 1.9.4
 - Change garage: the message now names the new garage (it said "from OSHO EXPRESS to OSHO EXPRESS").
 - Gate pass page: the 10-second refresh waits while a form is open or something is being typed or picked (it wiped a half-filled Change garage form or a Yes / No box).
