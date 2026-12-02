@@ -13,7 +13,8 @@
   .confirm.on { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .labels { display: flex; flex-wrap: wrap; }
   .label { width: {{ w }}mm; height: {{ h }}mm; padding: 2.5mm 3.5mm; border: 1px dashed #999; overflow: hidden; display: flex; flex-direction: column; gap: .8mm; break-inside: avoid; page-break-inside: avoid; }
-  .top { display: flex; justify-content: space-between; font-size: 8pt; }
+  .top { display: flex; align-items: center; gap: 2mm; font-size: 8pt; font-weight: 700; }
+  .top img { height: 8mm; width: auto; } .top .date { margin-left: auto; font-weight: 400; }  /* v1.9.6: logo as on the label desk */
   .cust { font-size: 12pt; font-weight: 700; line-height: 1.05; max-height: 2.2em; overflow: hidden; }
   .area { font-size: 11pt; font-weight: 700; }
   .meta { font-size: 8pt; }
@@ -24,7 +25,7 @@
   .row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; }
   {% if h >= 80 %}/* square 100 x 100 mm stickers (v1.9) */
   .label { padding: 4mm 5mm; gap: 2mm; }
-  .top { font-size: 10pt; } .cust { font-size: 20pt; line-height: 1.1; max-height: 3.4em; }
+  .top { font-size: 10pt; } .top img { height: 12mm; } .cust { font-size: 20pt; line-height: 1.1; max-height: 3.4em; }
   .area { font-size: 18pt; } .inv { font-size: 13pt; } .meta { font-size: 10pt; }
   .row { flex-direction: column; align-items: stretch; gap: 2mm; }
   .bc svg { height: 20mm; max-width: {{ (w - 10)|int }}mm; width: 100%; }
@@ -66,7 +67,7 @@
 {% for r in rows %}{% set c = r.case %}
   <div class="label{{ ' trn-wm-bg' if wm }}">
     {% if wm %}<div class="trn-wm">TRAINING - NOT VALID</div>{% endif %}
-    <div class="top"><span>{{ '' if r.plain else org }}</span><span>{{ slip.dispatch_date.strftime('%d-%m-%Y') if slip.dispatch_date else '' }}</span></div>
+    <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org }}</span>{% endif %}<span class="date">{{ slip.dispatch_date.strftime('%d-%m-%Y') if slip.dispatch_date else '' }}</span></div>
     <div class="cust">{{ r.customer.name }}</div>
     <div class="area">{{ r.location.name }}</div>
     <div class="inv">Inv {{ r.inv_text }} <span class="meta">· {{ r.company_codes }}</span></div>

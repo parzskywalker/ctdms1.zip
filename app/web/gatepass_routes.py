@@ -444,7 +444,8 @@ def _case_labels(request: Request, db: Session, user: User, slip: DispatchSlip):
                           .limit(50)))
     return templates.TemplateResponse(request, "gatepass/labels_cases.html", {
         "request": request, "slip": slip, "rows": cs.label_rows(db, slip, chosen), "show": show, "total": len(allc),
-        "pending": len(pending), "carrier": carrier, "org": cfg.get(db, "org.name"), "pos": pos,
+        "pending": len(pending), "carrier": carrier, "org": cfg.get(db, "org.name"), "logo": cfg.get(db, "org.logo_url"),
+        "pos": pos,
         "sheet": qp.get("sheet") == "a4", "w": cfg.get(db, "labels.width_mm") or 100,
         "h": cfg.get(db, "labels.height_mm") or 100, "reprint": show == "all" or any(
             c.status != "LABEL_PENDING" for c in chosen), "log": log, "csrf": request.session.get("csrf", ""),

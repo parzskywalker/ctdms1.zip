@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.6
+- Case labels printed or reprinted from the gate pass now carry the Tulsyan logo (only the name was printed there); Plain labels still show neither.
+
 ## 1.9.5
 - Club invoices: invoices whose own labels were made but never printed (print answered No) can now be clubbed - those carton numbers are dropped. Invoices whose labels are already printed can be clubbed with a reason; the old labels become void (tear them off). Cartons already scanned onto a loading are still refused. The reason and the voided labels are in the audit.
 

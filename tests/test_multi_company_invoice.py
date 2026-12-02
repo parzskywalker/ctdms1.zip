@@ -75,3 +75,7 @@ def test_gatepass_labels_and_print_show_every_company(web, api, db):
     w = web("admin")
     assert "COA + COB" in w.get(f"/gatepass/{slip.id}").text
     assert "COA + COB" in w.get(f"/gatepass/{slip.id}/labels").text
+    from app.services import settings_service as cfg  # v1.9.6: gate pass labels (and their reprint) carry the logo
+    cfg.set_value(db, "org.logo_url", "/static/brand/org_logo_bw.png")
+    db.commit()
+    assert '<img src="/static/brand/org_logo_bw.png"' in w.get(f"/gatepass/{slip.id}/labels?show=all").text
