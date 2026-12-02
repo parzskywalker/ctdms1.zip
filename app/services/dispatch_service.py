@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
-    CFA, CaseStatus, DispatchAllocation, DispatchException, DispatchMode, DispatchSlip, DispatchSlipLine, ExceptionCode, Invoice, InvoiceStatus, LoadPlan, OutsideAuto, PaymentMode,
+    CFA, CaseStatus, DispatchAllocation, DispatchCase, DispatchException, DispatchMode, DispatchSlip, DispatchSlipLine, ExceptionCode, Invoice, InvoiceStatus, LoadPlan, OutsideAuto, PaymentMode,
     PickupMode, RateLevel, SlipPrintLog, Transporter, TransporterBill, User, utcnow,
 )
 from app.models.masters import ChargeBasis
@@ -1039,10 +1039,23 @@ def void_gatepass(db: Session, user: User, slip: DispatchSlip, reason: str) -> i
     if not reason or len(reason.strip()) < 5:
         raise BusinessError("Reason (min 5 characters) is required to void a gatepass")
     invs = slip_invoices(db, slip)
-    gone = [i.invoice_no for i in invs if i.status == S.DISPATCHED]
-    if gone:
-        raise BusinessError(f"Invoices {', '.join(gone[:5])} already left the gate; cancel them individually "
-                            "(administrator) instead of voiding the gatepass")
+    gone = [i for i in invs if i.status == S.DISPATCHED and i.dispatch_slip_id in (None, slip.id)]
+    if gone:  # v1.9.7: a gatepass that already went out can be voided too - by whoever may cancel a completed dispatch
+        if not user.can("dispatch.cancel_dispatched"):
+            raise BusinessError(f"Gatepass {slip.dispatch_no} already went out; only an administrator can void it now")
+        billed = [i.invoice_no for i in gone if i.transporter_bill_id]
+        if billed:
+            raise BusinessError(f"Invoices {', '.join(billed[:5])} are on a transporter bill; take them off the bill first")
+        delivered = [i.invoice_no for i in gone if i.delivery_status]
+        if delivered:
+            raise BusinessError(f"Invoices {', '.join(delivered[:5])} already have a delivery recorded; the gatepass cannot be voided")
+        for c in db.scalars(select(DispatchCase).where(DispatchCase.slip_id == slip.id,
+                                                       DispatchCase.status == CaseStatus.DISPATCHED)):
+            c.status = CaseStatus.SCANNED  # so the release below frees or voids them like any other carton
+        db.flush()
+        for inv in gone:
+            inv.completed_at = inv.completed_by_id = None
+            inv.erp_sync_status = "NOT_SYNCED"
     slip.is_void = True
     slip.voided_at = utcnow()
     slip.voided_by_id = user.id
@@ -1052,7 +1065,7 @@ def void_gatepass(db: Session, user: User, slip: DispatchSlip, reason: str) -> i
     lrb.release_for_slip(db, slip)
     n = 0
     for inv in invs:
-        if inv.status not in (S.SLIP_GENERATED, S.SLIP_PRINTED) or inv.dispatch_slip_id not in (None, slip.id):
+        if inv.status not in (S.SLIP_GENERATED, S.SLIP_PRINTED, S.DISPATCHED) or inv.dispatch_slip_id not in (None, slip.id):
             continue
         old = inv.status
         _release(db, inv)

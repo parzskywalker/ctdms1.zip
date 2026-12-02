@@ -275,3 +275,25 @@ def test_builder_takes_the_club_from_one_picked_invoice_and_makes_the_gatepass(v
     slip = db.scalar(select(DispatchSlip).order_by(DispatchSlip.id.desc()))
     assert [ln.cases for ln in slip.lines] == [5, 0] and len(cs.cases_of(db, slip)) == 5
     assert db.get(Invoice, invs[1].id).transporter_id == osho.id
+
+
+def test_void_a_gatepass_that_already_went_out(v18, api, db, web):  # noqa: F811
+    """v1.9.7: an administrator may void a gatepass after the gate scan; invoices come back, labels made first stay valid."""
+    adm, a, slip = _slip_with_one_invoice(db, api)
+    assert walk_out(db, slip) == 1 and a.status == "DISPATCHED"
+    db.commit()
+    page = web("admin").get(f"/gatepass/{slip.id}").text
+    assert "already went out" in page and f"/gatepass/{slip.id}/void" in page
+    mgr = db.scalar(select(User).where(User.username == "cfa.raipur"))          # CFA manager: may void, not after gate-out
+    assert mgr.can("dispatch.void_slip") and not mgr.can("dispatch.cancel_dispatched")
+    with pytest.raises(BusinessError, match="only an administrator"):
+        ds.void_gatepass(db, mgr, slip, "wrong vehicle went out")
+    with pytest.raises(BusinessError, match="Reason"):
+        ds.void_gatepass(db, adm, slip, "no")
+    assert ds.void_gatepass(db, adm, slip, "wrong vehicle went out") == 1
+    db.flush()
+    assert slip.is_void and a.status in ("PENDING", "VERIFIED") and a.completed_at is None and a.dispatch_slip_id is None
+    cartons = cs.label_first_cartons(db, a.id)
+    assert len(cartons) == 3 and {c.status for c in cartons} == {CaseStatus.LABELLED} and all(c.slip_id is None for c in cartons)
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "GATEPASS_VOIDED", AuditLog.record_id == slip.id))
+    db.rollback()

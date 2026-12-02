@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.7
+- Void a gate pass after it went out: the Administrator (whoever may cancel a completed dispatch) can now void a gate pass that already left, with a reason. Its invoices come back as not dispatched, ready for a new gate pass; labels made before the gate pass stay valid, labels made with it become void; Pawatis are cancelled and LR numbers freed. Refused while an invoice is on a transporter bill or has a delivery recorded. CFA managers can still void only before the gate scan.
+
 ## 1.9.6
 - Case labels printed or reprinted from the gate pass now carry the Tulsyan logo (only the name was printed there); Plain labels still show neither.
 

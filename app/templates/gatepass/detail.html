@@ -176,10 +176,11 @@
       {% if print_events %}<ul class="timeline">{% for p in print_events %}<li><b>{{ 'Reprint' if p.is_reprint else 'Original' }}</b> #{{ p.print_no }} · {{ p.output }} · {{ p.printed_by.full_name if p.printed_by else '' }} {{ p.printed_at|dt }}{% if p.reason %}<div class="small muted">{{ p.reason }}</div>{% endif %}</li>{% endfor %}</ul>
       {% else %}<p class="small muted">Not printed yet. Print it before the goods go to the gate.</p>{% endif %}
     </div>
-    {% if not slip.is_void and not slip.gate_out_at and can('dispatch.void_slip') %}
+    {% if not slip.is_void and can('dispatch.void_slip') and (not slip.gate_out_at or can('dispatch.cancel_dispatched')) %}
     <form method="post" action="/gatepass/{{ slip.id }}/void" class="card stack">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <h3 style="margin:0">Void gatepass</h3>
+      {% if slip.gate_out_at %}<div class="alert alert-warn">This gatepass already went out. Voiding it brings its invoices back as not dispatched; labels made before the gatepass stay valid, labels made with it become void.</div>{% endif %}
       <input type="text" name="reason" id="void-reason" placeholder="Reason (wrong invoices, change of transporter…)">
       <div class="field-hint">Invoices go back to the dispatch queue; a new gatepass gets a new number.</div>
       <button class="btn btn-danger" type="submit" data-require-reason="#void-reason" data-confirm="Void gatepass {{ slip.dispatch_no }}?">Void</button>
