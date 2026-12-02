@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from app.models import (
     CFA, AuditLog, Company, Customer, DispatchMode, DispatchSlip, Invoice, InvoiceItem, InvoiceStatus, Location,
-    OutsideAuto, PickupMode, RateStatus, Transporter, TransporterBill, TransporterRate, User,
+    OutsideAuto, PickupMode, RateStatus, Transporter, TransporterBill, TransporterBillLine, TransporterRate, User,
 )
 from app.services import dispatch_service as ds
 from app.services import einvoice_service as einv
@@ -290,9 +290,14 @@ def test_link_suggestion_fills_our_lr(db):
 def test_bill_lines_editor_and_checks(db):
     acc = _u(db, "accounts")
     tr = _tr(db, "PRK")
-    grp = rs.consignments(list(db.scalars(select(Invoice).where(
+    sent = list(db.scalars(select(Invoice).where(
         Invoice.transporter_id == tr.id, Invoice.status == "DISPATCHED", Invoice.lr_no.isnot(None),
-        Invoice.transporter_bill_id.is_(None), Invoice.dispatch_mode == "TRANSPORTER"))))[0]
+        Invoice.dispatch_mode == "TRANSPORTER")))
+    # an unbilled consignment; in the first days of a month the demo has none yet, so free one from last month's bill
+    grp = (rs.consignments([i for i in sent if i.transporter_bill_id is None]) or rs.consignments(sent)[-1:])[0]
+    for i in grp:
+        i.transporter_bill_id = None
+    db.query(TransporterBillLine).filter(TransporterBillLine.lr_no == grp[0].lr_no).delete()
     cases = sum(i.boxes for i in grp)
     bill = rs.create_bill(db, acc, transporter_id=tr.id, bill_no="T13-PRK", bill_date=local_today(), bill_amount="0",
                           source="SCAN")
