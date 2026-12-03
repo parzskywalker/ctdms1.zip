@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.9
+- Dashboard redesign (dashboard only - the rest of the app is unchanged): tiles are grouped in numbered boxes by subject - 1 Dispatch status, 2 Business volume, 3 Freight cost, 4 Paying transporters, 5 Bill check (depot staff: Waiting to dispatch, On the way out, Gone out, After dispatch). Spacing on an 8 px grid after the Astryx design rules; plain tile labels, status pills (Waiting / Check / Fix / Paid / Due / Billed more), transporter bills as a 4-step strip, lighter tables.
+- Phones: filters fold into one line, two tiles per row, chart names sit inside the bars, the company table shows only company, sales and freight.
+- Fixes: hovering a sideways bar chart picked the wrong bar (all such charts, reports too); customer / location charts listed empty (₹0) rows first on the live server; filters can no longer disappear when a browser blocks scripts.
+
 ## 1.9.8
 - Tests: two transporter-bill tests (and the demo bill they read) now work in the first days of a month.
 - Dashboard: freight on gate passes is now split into "Freight paid in cash" (paid at dispatch - local autos and cash transporters) and "TBB - left to pay" (the rest, until the transporter bill is marked paid), with a "TBB left to pay · by transporter" table. Uses the dispatch date and the dashboard's date / depot / transporter filters; void gate passes are left out.

@@ -29,7 +29,7 @@ def _group(db, user, f, key_col, label_col, joins, limit=None, order="freight"):
     for j in joins:
         stmt = stmt.join(*j) if isinstance(j, tuple) else stmt.join(j)
     stmt = _base(stmt, user, f).group_by(key_col, label_col)
-    stmt = stmt.order_by(func.sum(Invoice.freight_amount).desc() if order == "freight" else label_col)
+    stmt = stmt.order_by(func.sum(Invoice.freight_amount).desc().nulls_last() if order == "freight" else label_col)  # v1.9.9: PostgreSQL put empty (₹0) rows first
     if limit:
         stmt = stmt.limit(limit)
     return [_finish_agg(dict(r._mapping)) for r in db.execute(stmt)]
@@ -210,7 +210,7 @@ def drill(db: Session, user: User, f: Filters, level: str, parents: dict[str, in
     stmt = _base(stmt, user, f)
     for lvl, v in parents.items():
         stmt = stmt.where(PARENT_FILTER[lvl] == v)
-    stmt = stmt.group_by(key, label).order_by(func.sum(Invoice.freight_amount).desc())
+    stmt = stmt.group_by(key, label).order_by(func.sum(Invoice.freight_amount).desc().nulls_last())
     rows = []
     for r in db.execute(stmt):
         d = _finish_agg(dict(r._mapping))

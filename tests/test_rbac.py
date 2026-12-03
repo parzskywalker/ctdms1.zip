@@ -314,7 +314,7 @@ def test_invoice_register_totals_hide_money_for_roles_without_mis(depots):
 def test_financial_dashboard_for_mis_roles(role, title):
     html = client(role).get("/").text
     assert f"<h1>{title}</h1>" in html
-    assert "Calculated freight" in html and "Sales value" in html and "Company-wise expense" in html
+    assert "Freight per box" in html and "Sales value" in html and "By company" in html and "Paying transporters" in html
 
 
 @pytest.mark.parametrize("role,title", [("CFA_MANAGER", "Depot Operations Dashboard"),
@@ -349,8 +349,8 @@ def test_dashboard_api_gives_counts_only_to_roles_without_mis(api):
 
 
 def test_accounts_dashboard_shows_bill_counts():
-    assert "Bills waiting for approval" in client("ACCOUNTS").get("/").text
-    assert "Bills waiting for approval" not in client("MANAGEMENT").get("/").text
+    assert "Waiting for approval" in client("ACCOUNTS").get("/").text
+    assert "Waiting for approval" not in client("MANAGEMENT").get("/").text
 
 
 def test_home_screen_per_role():

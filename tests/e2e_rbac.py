@@ -221,7 +221,7 @@ with sync_playwright() as p:
         title = pg.locator("h1").first.inner_text().strip()
         check(title == {"Administrator": "Dashboard", "Management": "Management Dashboard", "Accounts": "Accounts Dashboard"}[role],
               f"{role}: dashboard title is '{title}'")
-        check("Calculated freight" in pg.content(), f"{role}: financial dashboard shows the freight figures")
+        check("Freight per box" in pg.content(), f"{role}: financial dashboard shows the freight figures")
         shot(pg, "dashboard_" + role.lower())
         ctx.close()
 

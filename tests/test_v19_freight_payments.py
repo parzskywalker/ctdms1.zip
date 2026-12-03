@@ -29,7 +29,23 @@ def test_dashboard_shows_cash_paid_and_tbb_left_to_pay(api, web, db):
     assert after["tbb_due"] - before["tbb_due"] == slip.total_charge - slip.amount_paid
     assert any(p["label"] == osho.name for p in after["tbb_by_party"])
     page = web("admin").get("/").text
-    assert "Freight paid in cash" in page and "TBB - left to pay" in page and "TBB left to pay · by transporter" in page
+    assert "Paid in cash" in page and "TBB - left to pay" in page and "TBB left to pay · by transporter" in page
     ds.void_gatepass(db, adm, slip, "test over, void it")                # void gate passes drop out
     db.commit()
     assert freight_payments(db, adm, f)["tbb_due"] == before["tbb_due"]
+
+
+def test_dashboard_groups_filters_open_and_biggest_freight_first(web, db):
+    """v1.9.9: tiles in 5 numbered groups; filters open by default (phones fold them by script); charts biggest first."""
+    from app.services.dashboard import dashboard_data
+    page = web("admin").get("/").text
+    for name in ("Dispatch status", "Business volume", "Freight cost", "Paying transporters", "Bill check"):
+        assert f"<h2>{name}</h2>" in page
+    assert 'id="dash-filters" open' in page
+    adm = db.scalar(select(User).where(User.username == "admin"))
+    for key in ("customers", "locations", "company"):
+        vals = [r["freight"] for r in dashboard_data(db, adm, Filters())[key]]
+        filled = [v for v in vals if v]
+        assert filled == sorted(filled, reverse=True) and vals[:len(filled)] == filled, key   # empty ones last
+    ops = web("cfa.raipur").get("/").text
+    assert "<h2>Waiting to dispatch</h2>" in ops and "<h2>After dispatch</h2>" in ops and "₹" not in ops

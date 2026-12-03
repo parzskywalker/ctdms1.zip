@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import filter_bar with context %}
+{# v1.9.9: tiles grouped by subject in boxes (spacing and design rules after the Astryx design system; app colours kept) #}
+{% macro group(n, name, why, more=None, more_href=None) %}<section class="dash-group">
+  <div class="dash-sec"><span class="n">{{ n }}</span><div><h2>{{ name }}</h2><p class="why">{{ why }}</p></div>{% if more %}<a class="more" href="{{ more_href }}">{{ more }} →</a>{% endif %}</div>
+  {{ caller() }}
+</section>{% endmacro %}
 {% block content %}
 <div class="page-head">
   <div><h1>{{ title }}</h1><div class="sub">Transportation expense across all authorised companies and Depots · {{ f.describe() }} (invoice date)</div></div>
@@ -9,104 +14,133 @@
     <a class="btn" href="/reports/monthly-mis?{{ qs }}">Monthly MIS</a>
   </div>
 </div>
+<details class="dash-filters" id="dash-filters" open><summary>Filters · {{ f.describe() }}</summary>
 {{ filter_bar(f, opts, ['date','company','customer','cfa','location','transporter']) }}
-{% if bills %}
-<div class="kpis" style="margin-bottom:12px">
-  <a class="kpi {% if bills.to_approve %}warn{% endif %}" href="/recon"><div class="lbl">Bills waiting for approval</div><div class="val">{{ bills.to_approve }}</div><div class="hint">matched or with variance</div></a>
-  <a class="kpi {% if bills.to_pay %}warn{% endif %}" href="/recon"><div class="lbl">Approved - to pay</div><div class="val">{{ bills.to_pay }}</div><div class="hint">payment authorisation pending</div></a>
-  <a class="kpi" href="/recon"><div class="lbl">Bills being checked</div><div class="val">{{ bills.pending }}</div><div class="hint">entered, not matched yet</div></a>
-  <a class="kpi good" href="/recon"><div class="lbl">Paid bills</div><div class="val">{{ bills.paid }}</div></a>
-</div>
-{% endif %}
-{% set k = d.kpi %}
-<div class="kpis">
-  <a class="kpi" href="/reports/invoice-freight?{{ qs }}"><div class="lbl">Total invoices</div><div class="val">{{ k.invoices|int }}</div><div class="hint">excl. cancelled</div></a>
-  <a class="kpi good" href="/reports/dispatch-register?{{ qs }}"><div class="lbl">Dispatched</div><div class="val">{{ k.dispatched|int }}</div><div class="hint">{{ ((k.dispatched / k.invoices * 100) if k.invoices else 0)|round(1) }}% of invoices</div></a>
-  <a class="kpi {% if k.pending %}warn{% endif %}" href="/dispatch/pending"><div class="lbl">Pending dispatch</div><div class="val">{{ k.pending|int }}</div><div class="hint">open, not yet dispatched</div></a>
-  <div class="kpi"><div class="lbl">Total boxes</div><div class="val">{{ k.boxes|int }}</div></div>
-  <div class="kpi"><div class="lbl">Sales value</div><div class="val" title="{{ k.sales|money }}">{{ k.sales|kpi_money }}</div></div>
-  <div class="kpi"><div class="lbl">Calculated freight</div><div class="val" title="{{ k.freight|money }}">{{ k.freight|kpi_money }}</div></div>
-  <div class="kpi"><div class="lbl">Freight per box</div><div class="val">{{ k.freight_per_box|rate }}</div></div>
-  <div class="kpi"><div class="lbl">Freight % of sales</div><div class="val">{{ k.freight_pct|pct }}</div></div>
-  <a class="kpi" href="/reports/freight-vs-actual?{{ qs }}"><div class="lbl">Actual transporter expense</div><div class="val" title="{{ k.actual|money }}">{{ k.actual|kpi_money }}</div><div class="hint">billed invoices</div></a>
-  <a class="kpi {% if k.variance and k.variance > 0 %}alert{% endif %}" href="/reports/freight-variance?{{ qs }}"><div class="lbl">Variance (actual − calc)</div><div class="val" title="{{ (k.variance or 0)|money }}">{{ (k.variance or 0)|kpi_money }}</div><div class="hint">on billed invoices</div></a>
-  <a class="kpi {% if k.rate_missing %}alert{% endif %}" href="/exceptions"><div class="lbl">Rate-missing invoices</div><div class="val">{{ k.rate_missing|int }}</div><div class="hint">need a freight rate</div></a>
-  <a class="kpi {% if k.exceptions %}warn{% endif %}" href="/reports/dispatch-exceptions"><div class="lbl">Dispatch exceptions</div><div class="val">{{ k.exceptions|int }}</div><div class="hint">boxes / override / conflict</div></a>
-  {% set pay = d.payments %}
-  <div class="kpi good"><div class="lbl">Freight paid in cash</div><div class="val" title="{{ pay.cash_paid|money }}">{{ pay.cash_paid|kpi_money }}</div><div class="hint">{{ pay.cash_slips }} gate pass(es), paid at dispatch</div></div>
-  <a class="kpi {% if pay.tbb_due %}warn{% endif %}" href="#tbb-due"><div class="lbl">TBB - left to pay</div><div class="val" title="{{ pay.tbb_due|money }}">{{ pay.tbb_due|kpi_money }}</div><div class="hint">{{ pay.tbb_slips }} gate pass(es), bill not paid yet</div></a>
-</div>
+</details>
+<script>if (window.matchMedia('(max-width: 640px)').matches) document.getElementById('dash-filters').open = false;  // phones: fold the filters (open by default, so they never vanish)</script>
+{% set k = d.kpi %}{% set pay = d.payments %}
 
+{% call group(1, 'Dispatch status', 'What is waiting in the depot and what has gone out', 'Pending list', '/dispatch/pending') %}
+<div class="kpis">
+  <a class="kpi" href="/dispatch/pending"><div class="lbl">Pending dispatch</div><div class="val">{{ k.pending|int }}</div><div class="hint">{% if k.pending %}<span class="pill warn">Waiting</span>{% endif %}not dispatched yet</div></a>
+  <a class="kpi" href="/reports/dispatch-register?{{ qs }}"><div class="lbl">Dispatched</div><div class="val">{{ k.dispatched|int }}</div><div class="hint"><span class="pill ok">{{ ((k.dispatched / k.invoices * 100) if k.invoices else 0)|round|int }}%</span>of invoices</div></a>
+  <a class="kpi" href="/reports/dispatch-exceptions"><div class="lbl">Dispatch exceptions</div><div class="val">{{ k.exceptions|int }}</div><div class="hint">{% if k.exceptions %}<span class="pill warn">Check</span>boxes / override{% else %}<span class="pill ok">All clear</span>{% endif %}</div></a>
+  <a class="kpi" href="/exceptions"><div class="lbl">Rate missing</div><div class="val">{{ k.rate_missing|int }}</div><div class="hint">{% if k.rate_missing %}<span class="pill err">Fix</span>need a freight rate{% else %}<span class="pill ok">All clear</span>{% endif %}</div></a>
+</div>
 <div class="grid g2">
   <div class="card">
-    <div class="card-head"><h3>Monthly trend · calculated freight</h3><a class="small" href="/reports/monthly-mis?{{ qs }}">Table</a></div>
-    <div class="chart-box"><canvas id="c-monthly" aria-label="Monthly calculated freight"></canvas></div>
+    <div class="card-head"><h3>How long pending invoices have waited</h3><a class="small" href="/reports/pending-dispatch">Table</a></div>
+    <div class="chart-box"><canvas id="c-ageing"></canvas></div>
+    <div class="muted small">All open invoices (date filter not applied). Age = days since invoice date.</div>
   </div>
+</div>
+{% endcall %}
+
+{% call group(2, 'Business volume', 'How much business went through') %}
+<div class="kpis">
+  <a class="kpi" href="/reports/invoice-freight?{{ qs }}"><div class="lbl">Invoices</div><div class="val">{{ k.invoices|int }}</div><div class="hint">not counting cancelled</div></a>
+  <div class="kpi"><div class="lbl">Boxes</div><div class="val">{{ k.boxes|int }}</div><div class="hint">on those invoices</div></div>
+  <div class="kpi"><div class="lbl">Sales value</div><div class="val" title="{{ k.sales|money }}">{{ k.sales|kpi_money }}</div><div class="hint">{{ k.sales|money }}</div></div>
+</div>
+{% endcall %}
+
+{% call group(3, 'Freight cost', 'What sending the goods costs us, and where the money goes', 'Freight report', '/reports/invoice-freight?' ~ qs) %}
+<div class="kpis">
+  <div class="kpi"><div class="lbl">Freight</div><div class="val" title="{{ k.freight|money }}">{{ k.freight|kpi_money }}</div><div class="hint">from the rate cards</div></div>
+  <div class="kpi"><div class="lbl">Freight per box</div><div class="val">{{ k.freight_per_box|rate }}</div><div class="hint">freight ÷ boxes</div></div>
+  <div class="kpi"><div class="lbl">Freight % of sales</div><div class="val">{{ k.freight_pct|pct }}</div><div class="hint">freight ÷ sales value</div></div>
+</div>
+<div class="grid g2">
   <div class="card">
-    <div class="card-head"><h3>Calculated vs actual freight · by transporter</h3><a class="small" href="/reports/transporter?{{ qs }}">Table</a></div>
-    <div class="chart-box"><canvas id="c-calc-actual" aria-label="Calculated versus actual freight by transporter"></canvas></div>
-    <div class="legend-inline"><span><i style="background:#2a78d6"></i>Calculated (billed invoices)</span><span><i style="background:#eb6834"></i>Actual transporter bill</span></div>
-  </div>
-  <div class="card">
-    <div class="card-head"><h3>Company-wise expense</h3><a class="small" href="/reports/company-freight?{{ qs }}">Table</a></div>
-    <div class="chart-box"><canvas id="c-company"></canvas></div>
-  </div>
-  <div class="card">
-    <div class="card-head"><h3>Depot-wise expense</h3><a class="small" href="/reports/cfa-freight?{{ qs }}">Table</a></div>
-    <div class="chart-box"><canvas id="c-cfa"></canvas></div>
-  </div>
-  <div class="card">
-    <div class="card-head"><h3>Top customers by freight</h3><a class="small" href="/reports/customer-freight?{{ qs }}">Customer-wise table</a></div>
+    <div class="card-head"><h3>By customer</h3><a class="small" href="/reports/customer-freight?{{ qs }}">Table</a></div>
     <div class="chart-box tall"><canvas id="c-customers"></canvas></div>
   </div>
   <div class="card">
-    <div class="card-head"><h3>Top locations by transportation cost</h3><a class="small" href="/reports/location-freight?{{ qs }}">Location-wise table</a></div>
+    <div class="card-head"><h3>By location</h3><a class="small" href="/reports/location-freight?{{ qs }}">Table</a></div>
     <div class="chart-box tall"><canvas id="c-locations"></canvas></div>
   </div>
   <div class="card">
-    <div class="card-head"><h3>Pending dispatch ageing</h3><a class="small" href="/reports/pending-dispatch">Table</a></div>
-    <div class="chart-box"><canvas id="c-ageing"></canvas></div>
-    <div class="muted small">All currently open invoices (date filter not applied). Age = days since invoice date.</div>
+    <div class="card-head"><h3>By company</h3><a class="small" href="/reports/company-freight?{{ qs }}">Table</a></div>
+    <div class="chart-box"><canvas id="c-company"></canvas></div>
   </div>
-  <div class="card flush" id="tbb-due">
-    <div class="card-head"><h3>TBB left to pay · by transporter</h3><a class="small" href="/gatepass">Gate passes</a></div>
-    <div class="table-wrap">
-      <table class="data compact">
-        <thead><tr><th>Transporter / auto</th><th class="num">Gate passes</th><th class="num">Left to pay</th></tr></thead>
-        <tbody>
-        {% for r in d.payments.tbb_by_party %}
-          <tr><td>{{ r.label }}</td><td class="num">{{ r.slips }}</td><td class="num">{{ r.due|money }}</td></tr>
-        {% else %}<tr><td colspan="3" class="empty">Nothing left to pay for the filter</td></tr>{% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <div class="muted small" style="padding:6px 12px">Gate passes by dispatch date (void ones left out). Cash = amount paid at dispatch; TBB = the rest, until the transporter bill is marked paid.</div>
+  <div class="card">
+    <div class="card-head"><h3>Month by month</h3><a class="small" href="/reports/monthly-mis?{{ qs }}">Table</a></div>
+    <div class="chart-box"><canvas id="c-monthly" aria-label="Monthly freight"></canvas></div>
   </div>
-  <div class="card flush">
-    <div class="card-head"><h3>Company summary</h3></div>
-    <div class="table-wrap">
-      <table class="data compact">
-        <thead><tr><th>Company</th><th class="num">Invoices</th><th class="num">Boxes</th><th class="num">Sales</th><th class="num">Freight</th><th class="num">₹/box</th><th class="num">% sales</th></tr></thead>
-        <tbody>
-        {% for r in d.company %}
-          <tr><td>{{ r.label }}</td><td class="num">{{ r.invoices|int }}</td><td class="num">{{ r.boxes|int }}</td><td class="num">{{ r.sales|money }}</td><td class="num">{{ r.freight|money }}</td><td class="num">{{ r.freight_per_box|rate }}</td><td class="num">{{ r.freight_pct|pct }}</td></tr>
-        {% else %}<tr><td colspan="7" class="empty">No data for the filter</td></tr>{% endfor %}
-        </tbody>
-      </table>
-    </div>
+  <div class="card">
+    <div class="card-head"><h3>By depot</h3><a class="small" href="/reports/cfa-freight?{{ qs }}">Table</a></div>
+    <div class="chart-box"><canvas id="c-cfa"></canvas></div>
   </div>
 </div>
+<div class="card flush">
+  <div class="card-head"><h3>Company summary</h3></div>
+  <div class="table-wrap">
+    <table class="data compact">
+      <thead><tr><th>Company</th><th class="num hide-sm">Invoices</th><th class="num hide-sm">Boxes</th><th class="num">Sales</th><th class="num">Freight</th><th class="num hide-sm">₹ / box</th><th class="num hide-sm">% of sales</th></tr></thead>
+      <tbody>
+      {% for r in d.company %}
+        <tr><td><b>{{ r.label }}</b></td><td class="num hide-sm">{{ r.invoices|int }}</td><td class="num hide-sm">{{ r.boxes|int }}</td><td class="num">{{ r.sales|money }}</td><td class="num">{{ r.freight|money }}</td><td class="num hide-sm">{{ r.freight_per_box|rate }}</td><td class="num hide-sm">{{ r.freight_pct|pct }}</td></tr>
+      {% else %}<tr><td colspan="7" class="empty">No data for the filter</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endcall %}
+
+{% call group(4, 'Paying transporters', 'Money going out to transporters and autos - paid, and still to pay', 'Gate passes', '/gatepass') %}
+<div class="kpis">
+  <div class="kpi"><div class="lbl">Paid in cash</div><div class="val" title="{{ pay.cash_paid|money }}">{{ pay.cash_paid|kpi_money }}</div><div class="hint"><span class="pill ok">Paid</span>{{ pay.cash_slips }} gate pass(es), at dispatch</div></div>
+  <a class="kpi" href="#tbb-due"><div class="lbl">TBB - left to pay</div><div class="val" title="{{ pay.tbb_due|money }}">{{ pay.tbb_due|kpi_money }}</div><div class="hint">{% if pay.tbb_due %}<span class="pill warn">Due</span>{% endif %}{{ pay.tbb_slips }} gate pass(es), bill not paid</div></a>
+</div>
+{% if bills %}
+<div class="dash-sub"><h3>Transporter bills - where each bill stands</h3><a class="more" href="/recon">All bills →</a></div>
+<div class="dash-steps">
+  <a href="/recon"><span class="k">1 · Being checked</span><span class="v">{{ bills.pending }}</span><span class="s">entered, not matched</span></a>
+  <a href="/recon"><span class="k">2 · Waiting for approval</span><span class="v">{{ bills.to_approve }}</span><span class="s">matched or a difference</span></a>
+  <a href="/recon"><span class="k">3 · Approved, to pay</span><span class="v">{{ bills.to_pay }}</span><span class="s">payment not made</span></a>
+  <a href="/recon"><span class="k">4 · Paid</span><span class="v">{{ bills.paid }}</span><span class="s">done</span></a>
+</div>
+{% endif %}
+<div class="card flush" id="tbb-due">
+  <div class="card-head"><h3>TBB left to pay · by transporter</h3></div>
+  <div class="table-wrap">
+    <table class="data compact">
+      <thead><tr><th>Transporter / auto</th><th class="num">Gate passes</th><th class="num">Left to pay</th></tr></thead>
+      <tbody>
+      {% for r in pay.tbb_by_party %}
+        <tr><td><b>{{ r.label }}</b></td><td class="num">{{ r.slips }}</td><td class="num"><b>{{ r.due|money }}</b></td></tr>
+      {% else %}<tr><td colspan="3" class="empty">Nothing left to pay for the filter</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="muted small" style="padding: var(--dg-sub-mb) var(--dg-card-px) var(--dg-card-py)">Gate passes by dispatch date (void ones left out). Cash = paid at dispatch; TBB = the rest, until the transporter bill is marked paid.</div>
+</div>
+{% endcall %}
+
+{% call group(5, 'Bill check', 'Did the transporter bills match what we worked out?', 'Variance report', '/reports/freight-variance?' ~ qs) %}
+<div class="kpis">
+  <a class="kpi" href="/reports/freight-vs-actual?{{ qs }}"><div class="lbl">Billed by transporters</div><div class="val" title="{{ k.actual|money }}">{{ k.actual|kpi_money }}</div><div class="hint">{% if not k.actual %}<span class="pill mute">No bills yet</span>{% else %}invoices with a bill entered{% endif %}</div></a>
+  <a class="kpi" href="/reports/freight-variance?{{ qs }}"><div class="lbl">Difference (bill − ours)</div><div class="val">{{ (k.variance or 0)|kpi_money }}</div><div class="hint">{% if k.variance and k.variance > 0 %}<span class="pill err">Billed more</span>{% else %}red when they bill more{% endif %}</div></a>
+</div>
+<div class="grid g2">
+  <div class="card">
+    <div class="card-head"><h3>Ours vs their bill · by transporter</h3><a class="small" href="/reports/transporter?{{ qs }}">Table</a></div>
+    <div class="chart-box"><canvas id="c-calc-actual" aria-label="Our freight versus the transporter bill"></canvas></div>
+    <div class="legend-inline"><span><i style="background:#2a78d6"></i>Ours (billed invoices)</span><span><i style="background:#eb6834"></i>Transporter bill</span></div>
+  </div>
+</div>
+{% endcall %}
 {% endblock %}
 {% block scripts %}
 <script src="/static/vendor/chart.umd.min.js"></script>
 <script src="/static/js/charts.js?v={{ app_version }}"></script>
 <script>
   const D = {{ d|jsdata|safe }};
-  CT.bar('c-monthly', D.monthly.map(r => r.label), [{label: 'Calculated freight', data: D.monthly.map(r => +r.freight)}]);
+  CT.bar('c-monthly', D.monthly.map(r => r.label), [{label: 'Freight', data: D.monthly.map(r => +r.freight)}]);
   const tr = D.transporters.filter(r => +r.actual > 0);
   CT.bar('c-calc-actual', tr.map(r => r.label), [
-    {label: 'Calculated (billed invoices)', data: tr.map(r => +r.billed_calc)},
-    {label: 'Actual transporter bill', data: tr.map(r => +r.actual)}
+    {label: 'Ours (billed invoices)', data: tr.map(r => +r.billed_calc)},
+    {label: 'Transporter bill', data: tr.map(r => +r.actual)}
   ], {legend: false});
   CT.hbar('c-company', D.company.map(r => r.label), [{label: 'Freight', data: D.company.map(r => +r.freight)}]);
   CT.hbar('c-cfa', D.cfas.map(r => r.label), [{label: 'Freight', data: D.cfas.map(r => +r.freight)}]);
