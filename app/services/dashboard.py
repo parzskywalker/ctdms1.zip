@@ -7,7 +7,10 @@ from decimal import Decimal
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.models import CFA, Company, Customer, DispatchSlip, Invoice, InvoiceStatus, Location, Transporter, User
+from app.models import (
+    CFA, BillStatus, Company, Customer, DispatchSlip, Invoice, InvoiceStatus, Location, OutsideAuto, Transporter,
+    TransporterBill, User,
+)
 from app.services.reports import (
     AGG_DERIVED, Filters, _agg_columns, _apply_filters, _finish_agg, _ratio, month_expr,
 )
@@ -80,8 +83,37 @@ def dashboard_data(db: Session, user: User, f: Filters) -> dict:
                 break
 
     return {"kpi": k, "company": company, "customers": customers, "cfas": cfas, "locations": locations,
-            "transporters": transporters, "monthly": monthly,
+            "transporters": transporters, "monthly": monthly, "payments": freight_payments(db, user, f),
             "ageing": [{"label": kk, **v} for kk, v in ageing.items()]}
+
+
+def freight_payments(db: Session, user: User, f: Filters) -> dict:
+    """v1.9.8: gate passes (not void) by dispatch date - freight already paid in cash at dispatch, and TBB still to pay
+    (balance on the gate pass, unless its transporter bill is marked paid), with the TBB balance per transporter / auto."""
+    bill_paid = (select(Invoice.dispatch_slip_id).join(TransporterBill, TransporterBill.id == Invoice.transporter_bill_id)
+                 .where(TransporterBill.status == BillStatus.PAID, Invoice.dispatch_slip_id.isnot(None)))
+    stmt = apply_slip_scope(select(DispatchSlip), user).where(DispatchSlip.is_void.is_(False))
+    if f.date_from:
+        stmt = stmt.where(DispatchSlip.dispatch_date >= f.date_from)
+    if f.date_to:
+        stmt = stmt.where(DispatchSlip.dispatch_date <= f.date_to)
+    if f.cfa_id:
+        stmt = stmt.where(DispatchSlip.cfa_id == f.cfa_id)
+    if f.transporter_id:
+        stmt = stmt.where(DispatchSlip.transporter_id == f.transporter_id)
+    s = stmt.subquery()
+    cash = db.execute(select(func.coalesce(func.sum(s.c.amount_paid), 0), func.count())
+                      .where(s.c.amount_paid > 0)).one()
+    due_bal = s.c.total_charge - func.coalesce(s.c.amount_paid, 0)
+    open_tbb = (due_bal > 0, s.c.id.not_in(bill_paid))
+    due = db.execute(select(func.coalesce(func.sum(due_bal), 0), func.count()).where(*open_tbb)).one()
+    party = func.coalesce(Transporter.name, OutsideAuto.name, "Several transporters")
+    rows = db.execute(select(party, func.count(), func.sum(due_bal)).select_from(s)
+                      .outerjoin(Transporter, Transporter.id == s.c.transporter_id)
+                      .outerjoin(OutsideAuto, OutsideAuto.id == s.c.outside_auto_id)
+                      .where(*open_tbb).group_by(party).order_by(func.sum(due_bal).desc()))
+    return {"cash_paid": money(cash[0]), "cash_slips": int(cash[1]), "tbb_due": money(due[0]), "tbb_slips": int(due[1]),
+            "tbb_by_party": [{"label": p, "slips": int(n), "due": money(a)} for p, n, a in rows]}
 
 
 # ----------------------------------------------------------------------------- operational dashboard (counts only)

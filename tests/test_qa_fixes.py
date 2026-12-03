@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 from openpyxl import load_workbook
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.models import (
     CFA, Company, Customer, ERPCodeMapping, FreightRate, ImportBatch, Invoice, InvoiceStatus, Location, Transporter,
@@ -285,6 +285,12 @@ def test_rec01_bill_total_excludes_problem_lines_and_blocks_approval(db):
     tr = db.scalar(select(Transporter).where(Transporter.code == "CGR"))
     disp = db.scalar(select(Invoice).where(Invoice.status == InvoiceStatus.DISPATCHED, Invoice.transporter_id == tr.id,
                                            Invoice.transporter_bill_id.is_(None)))
+    if disp is None:  # first days of a month: every demo CGR dispatch is on a bill - free one (rolled back below)
+        disp = db.scalar(select(Invoice).where(Invoice.status == InvoiceStatus.DISPATCHED, Invoice.transporter_id == tr.id,
+                                               Invoice.freight_amount.isnot(None)).order_by(Invoice.id.desc()))
+        db.execute(delete(TransporterBillLine).where(TransporterBillLine.invoice_id == disp.id))
+        disp.transporter_bill_id = None
+        db.flush()
     pend = db.scalar(select(Invoice).where(Invoice.status == InvoiceStatus.PENDING, Invoice.freight_amount.isnot(None)))
     bill = recon_service.create_bill(db, acc, transporter_id=tr.id, bill_no="QA-REC-01", bill_date=local_today(),
                                      bill_amount=str(disp.freight_amount + pend.freight_amount))

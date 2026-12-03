@@ -32,6 +32,9 @@
   <a class="kpi {% if k.variance and k.variance > 0 %}alert{% endif %}" href="/reports/freight-variance?{{ qs }}"><div class="lbl">Variance (actual − calc)</div><div class="val" title="{{ (k.variance or 0)|money }}">{{ (k.variance or 0)|kpi_money }}</div><div class="hint">on billed invoices</div></a>
   <a class="kpi {% if k.rate_missing %}alert{% endif %}" href="/exceptions"><div class="lbl">Rate-missing invoices</div><div class="val">{{ k.rate_missing|int }}</div><div class="hint">need a freight rate</div></a>
   <a class="kpi {% if k.exceptions %}warn{% endif %}" href="/reports/dispatch-exceptions"><div class="lbl">Dispatch exceptions</div><div class="val">{{ k.exceptions|int }}</div><div class="hint">boxes / override / conflict</div></a>
+  {% set pay = d.payments %}
+  <div class="kpi good"><div class="lbl">Freight paid in cash</div><div class="val" title="{{ pay.cash_paid|money }}">{{ pay.cash_paid|kpi_money }}</div><div class="hint">{{ pay.cash_slips }} gate pass(es), paid at dispatch</div></div>
+  <a class="kpi {% if pay.tbb_due %}warn{% endif %}" href="#tbb-due"><div class="lbl">TBB - left to pay</div><div class="val" title="{{ pay.tbb_due|money }}">{{ pay.tbb_due|kpi_money }}</div><div class="hint">{{ pay.tbb_slips }} gate pass(es), bill not paid yet</div></a>
 </div>
 
 <div class="grid g2">
@@ -64,6 +67,20 @@
     <div class="card-head"><h3>Pending dispatch ageing</h3><a class="small" href="/reports/pending-dispatch">Table</a></div>
     <div class="chart-box"><canvas id="c-ageing"></canvas></div>
     <div class="muted small">All currently open invoices (date filter not applied). Age = days since invoice date.</div>
+  </div>
+  <div class="card flush" id="tbb-due">
+    <div class="card-head"><h3>TBB left to pay · by transporter</h3><a class="small" href="/gatepass">Gate passes</a></div>
+    <div class="table-wrap">
+      <table class="data compact">
+        <thead><tr><th>Transporter / auto</th><th class="num">Gate passes</th><th class="num">Left to pay</th></tr></thead>
+        <tbody>
+        {% for r in d.payments.tbb_by_party %}
+          <tr><td>{{ r.label }}</td><td class="num">{{ r.slips }}</td><td class="num">{{ r.due|money }}</td></tr>
+        {% else %}<tr><td colspan="3" class="empty">Nothing left to pay for the filter</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="muted small" style="padding:6px 12px">Gate passes by dispatch date (void ones left out). Cash = amount paid at dispatch; TBB = the rest, until the transporter bill is marked paid.</div>
   </div>
   <div class="card flush">
     <div class="card-head"><h3>Company summary</h3></div>

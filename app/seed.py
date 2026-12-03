@@ -1180,6 +1180,8 @@ def _scanned_bills(c: Ctx, m1: date, per: tuple[date, date]) -> None:
             rows.append(r)
         else:
             rows.append(row(g))
+    if rows and len(grps[:12]) <= 5:  # early in the month there is no 6th consignment: the arithmetic slip goes on the last
+        rows[-1]["billed_amount"] = rows[-1]["billed_amount"] + Decimal("100")
     # an LR the transporter gave us but we never typed in: clear ours so the bill line has to be matched
     if lrless:
         lr = lrless[0].lr_no or "999"

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.8
+- Tests: two transporter-bill tests (and the demo bill they read) now work in the first days of a month.
+- Dashboard: freight on gate passes is now split into "Freight paid in cash" (paid at dispatch - local autos and cash transporters) and "TBB - left to pay" (the rest, until the transporter bill is marked paid), with a "TBB left to pay · by transporter" table. Uses the dispatch date and the dashboard's date / depot / transporter filters; void gate passes are left out.
+
 ## 1.9.7
 - Void a gate pass after it went out: the Administrator (whoever may cancel a completed dispatch) can now void a gate pass that already left, with a reason. Its invoices come back as not dispatched, ready for a new gate pass; labels made before the gate pass stay valid, labels made with it become void; Pawatis are cancelled and LR numbers freed. Refused while an invoice is on a transporter bill or has a delivery recorded. CFA managers can still void only before the gate scan.
 
