@@ -71,6 +71,8 @@
     {% if snap.outside_auto %}
     <tr><td colspan="2"><span class="l">Local auto{{ ' (to the transporter)' if snap.mode in ('TRANSPORTER','DIRECT') }}</span><span class="v">{{ snap.outside_auto.name }}{% if snap.outside_auto.mobile %} · {{ snap.outside_auto.mobile }}{% endif %}{% if snap.outside_auto.vehicle_no %} · vehicle {{ snap.outside_auto.vehicle_no }}{% endif %}</span>
       — {% if (snap.outside_auto.method or snap.outside_auto.charge_basis) == 'PER_CASE' %}charged per box (boxes × rate){% else %}charged per trip: <b>₹{{ '{:,.2f}'.format((snap.outside_auto.trip_charge or snap.outside_auto.rate)|float) }} for the whole trip</b>{% if snap.mode == 'OUTSIDE_AUTO' and (snap.totals.invoices or 0)|float > 1 %} ({{ snap.totals.invoices }} invoices; shared by boxes below){% endif %}{% endif %}</td></tr>
+    {% elif snap.vehicle_no %}
+    <tr><td colspan="2"><span class="l">Vehicle No</span><span class="v">{{ snap.vehicle_no }}</span></td></tr>
     {% endif %}
   </table>
   <table>

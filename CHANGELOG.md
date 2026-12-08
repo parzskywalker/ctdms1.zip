@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.10
+- Several loads of one vehicle on one gate pass: two or more people each start their own loading of the same vehicle and scan. On Make gate pass (F8) the Depot Manager ticks the other open loads with the same vehicle number (spaces and capitals ignored); one gate pass is made from all of them. An invoice split between the ticked loads counts as complete. Save as plan for an operator (F9) works with several loads too (all of them are locked while planned). A carton scanned onto the loads after the gate pass form opened refuses the gate pass ("changed after the gate pass was opened") instead of silently staying off it.
+- Gate pass with clubbed invoices on a garage trip (found 4 Dec, loading L-0030): the second invoice of a club (0 cases) no longer keeps Generate gatepass grey; it goes with the first invoice's garage, shown locked ("with ...").
+- Garage trips: the top Transporter box is now "All invoices to (optional)" - it fills the rows left on it and lists any garage with a rate for at least one area; the misleading red "No transporter is eligible" note is gone in this mode.
+- Vehicle number: carried from the loading and no longer wiped when the local auto is chosen; shown for every way of sending; saved and printed for direct pickup and self pickup too (before, only with a local auto). A loading's vehicle number is stored without spaces, and a number that does not look like a registration (e.g. letter O for zero) must be confirmed ("The number is right").
+
 ## 1.9.9
 - Dashboard redesign (dashboard only - the rest of the app is unchanged): tiles are grouped in numbered boxes by subject - 1 Dispatch status, 2 Business volume, 3 Freight cost, 4 Paying transporters, 5 Bill check (depot staff: Waiting to dispatch, On the way out, Gone out, After dispatch). Spacing on an 8 px grid after the Astryx design rules; plain tile labels, status pills (Waiting / Check / Fix / Paid / Due / Billed more), transporter bills as a 4-step strip, lighter tables.
 - Phones: filters fold into one line, two tiles per row, chart names sit inside the bars, the company table shows only company, sales and freight.

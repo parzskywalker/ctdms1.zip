@@ -573,6 +573,7 @@ def _gatepass_snapshot(db: Session, slip: DispatchSlip, planned: list[PlannedLin
                    if k in ("invoices", "cases", "freight", "pickup", "auto", "total", "paid", "balance",
                             "payment_status")},
         "remarks": slip.remarks,
+        "vehicle_no": slip.vehicle_no,  # v1.9.10: printed in the gate pass's Vehicle No box
         "prepared_by": user.full_name,
         "checked_by": first.verified_by.full_name if (len(planned) == 1 and first.verified_by) else None,
         # one-invoice slips also carry the v1.2 keys (API consumers, single-invoice print)
@@ -626,7 +627,8 @@ def create_gatepass(db: Session, user: User, invs: list[Invoice], req: GatepassR
     if slip.outside_auto_id is not None:
         slip.auto_method = totals.get("auto_method")
         slip.trip_charge = totals.get("trip_charge")
-        slip.vehicle_no = norm_vehicle(req.vehicle_no) or auto.vehicle_no
+    # v1.9.10: the vehicle that leaves the gate, for every way of sending (direct pickup lost it before)
+    slip.vehicle_no = norm_vehicle(req.vehicle_no) or (auto.vehicle_no if slip.outside_auto_id is not None else None)
     if slip.outside_auto_id is None:
         totals["auto_obj"] = None
         totals["auto_method"] = totals["trip_charge"] = None

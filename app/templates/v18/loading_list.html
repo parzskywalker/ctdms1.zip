@@ -7,7 +7,8 @@
   <form method="post" action="/loadings" class="row" style="gap:8px" data-allow-resubmit>
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <label for="veh" style="margin:0">Vehicle number</label>
-    <input id="veh" name="vehicle_no" maxlength="20" autocomplete="off" autofocus placeholder="MH40AB1234" style="text-transform:uppercase" required>
+    <input id="veh" name="vehicle_no" maxlength="20" autocomplete="off" autofocus placeholder="MH40AB1234" style="text-transform:uppercase" required value="{{ odd or '' }}">
+    {% if odd %}<label class="check" style="margin:0"><input type="checkbox" name="vehicle_ok" value="1"> The number is right</label>{% endif %}
     {% if cfas|length > 1 %}<select name="cfa_id" aria-label="Depot">{% for c in cfas %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>{% endif %}
     <button class="btn btn-primary" type="submit" data-key="F6">Start loading</button>
   </form>

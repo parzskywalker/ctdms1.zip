@@ -179,6 +179,8 @@ def _gatepass_flowables(snap: dict, width: float, base: float, print_label: str,
         veh = f" · vehicle {auto['vehicle_no']}" if auto.get("vehicle_no") else ""
         info.append([P("Local auto", st["lbl"]), P(_esc(f"{auto.get('name')} {auto.get('mobile') or ''}{veh}"), st["val"]),
                      P("Auto charge", st["lbl"]), P(_esc(charge), st["val"])])
+    elif snap.get("vehicle_no"):  # v1.9.10: direct pickup / self - the vehicle at the gate
+        info.append([P("Vehicle No", st["lbl"]), P(_esc(snap["vehicle_no"]), st["val"]), "", ""])
     t = Table(info, colWidths=[width * 0.14, width * 0.32, width * 0.12, width * 0.42])
     t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.4, LINE),
                            ("VALIGN", (0, 0), (-1, -1), "TOP")]))

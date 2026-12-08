@@ -82,10 +82,14 @@ def save(request: Request, form=Depends(get_form), db: Session = Depends(get_db)
             raise BusinessError("Being loaded - save the plan from the Loading screen (Make gate pass > Save as plan): "
                                 + ", ".join(f"{i.invoice_no} ({loaded[i.id]})" for i in invs if i.id in loaded))
         if form.get("loading_id"):  # v1.9: saved from a Loading - the plan carries the scanned vehicle
-            lo = ls.precheck(db, user, safe_int(form.get("loading_id")))
-            if ls.plan_of(db, lo):
-                raise BusinessError(f"{lo.number} is already saved as a vehicle plan")
-            fields["loading_id"] = str(lo.id)
+            los = ls.precheck(db, user, safe_int(form.get("loading_id")), form.get("with_ids") or (),
+                              form.get("loaded_ids") or None)
+            for lo in los:
+                if ls.plan_of(db, lo):
+                    raise BusinessError(f"{lo.number} is already saved as a vehicle plan")
+            fields["loading_id"] = str(los[0].id)
+            if len(los) > 1:  # v1.9.10: several loads of one vehicle on one plan
+                fields["with_ids"] = ",".join(str(x.id) for x in los[1:])
         req = _request_from(_Form(fields))
         req.cases = {i: fields.get(f"cases_{i}") for i in ids}
         _, _, problems = ds.plan_gatepass(db, user, invs, req)  # the same checks the gatepass will face
@@ -142,11 +146,11 @@ def make(plan_id: int, request: Request, db: Session = Depends(get_db), user: Us
         flash(request, f"Plan #{p.id} is not open any more (already made or cancelled).", "warn")
         return redirect("/load-plans")
     try:
-        lid = safe_int((p.fields or {}).get("loading_id"))
-        lo = db.get(Loading, lid) if lid else None
-        slip = ds.create_gatepass(db, user, _invoices(db, user, p.invoice_ids), _stored_request(p), plan=p, loading=lo)
-        if lo is not None:
-            ls.link_slip(db, user, lo, slip)
+        los = [x for x in (db.get(Loading, i) for i in ls.plan_loading_ids(p.fields)) if x is not None]
+        slip = ds.create_gatepass(db, user, _invoices(db, user, p.invoice_ids), _stored_request(p), plan=p,
+                                  loading=los or None)
+        if los:
+            ls.link_slip(db, user, los, slip)
     except BusinessError as e:
         db.rollback()
         flash(request, f"Plan #{p.id} cannot be made into a gatepass: {e.message.replace('Cannot generate gatepass: ', '')}. "

@@ -3,7 +3,7 @@
 <div class="crumbs"><a href="/gatepass">Gatepasses</a> › New</div>
 <div class="page-head">
   <div><h1>New gatepass</h1>
-    <div class="sub">Scan the e-invoice QR (or type the invoice number), check the cases, choose who carries the goods, then generate and print. Nothing leaves the gate without a printed gatepass. LR and vehicle numbers are not needed now.</div>
+    <div class="sub">Scan the e-invoice QR (or type the invoice number), check the cases, choose who carries the goods, then generate and print. Nothing leaves the gate without a printed gatepass. LR numbers are not needed now.</div>
     <div class="sub small kb-howto">Keyboard: type or scan the invoice no + <kbd class="kh">Enter</kbd> · <kbd class="kh">↓</kbd> picks from the waiting list (<kbd class="kh">Enter</kbd> adds) · <kbd class="kh">Enter</kbd> on the empty box moves on to who carries the goods · <kbd class="kh">F8</kbd> generates the gatepass</div></div>
   <div class="actions"><a class="btn" href="/gatepass/gate">Gate check</a><a class="btn" href="/gatepass/lr-pending">LR pending</a></div>
 </div>
@@ -13,7 +13,9 @@
 
 <form method="post" action="/gatepass/new" id="gp-form" data-allow-resubmit>
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-{% if form.get('loading_id') %}<input type="hidden" name="loading_id" value="{{ form.get('loading_id') }}">{% endif %}
+{% if form.get('loading_id') %}<input type="hidden" name="loading_id" value="{{ form.get('loading_id') }}">
+<input type="hidden" name="with_ids" value="{{ form.get('with_ids') or '' }}"><input type="hidden" name="loaded_ids" value="{{ form.get('loaded_ids') or '' }}"><input type="hidden" name="loads" value="{{ form.get('loads') or '' }}">
+{% if form.get('with_ids') %}<div class="alert alert-info">One gate pass for loads <b>{{ form.get('loads') }}</b> (same vehicle).</div>{% endif %}{% endif %}
 <div class="grid g-side gp-grid">
   <div>
     <div class="card">
@@ -81,7 +83,7 @@
         {% endfor %}
       </div>
       <div id="gp-tr-box">
-        <label for="gp-tr">Transporter</label>
+        <label for="gp-tr" id="gp-tr-label">Transporter</label>
         <select name="transporter_id" id="gp-tr"><option value="">— select —</option>
           {% for t in transporters %}<option value="{{ t.id }}" data-code="{{ t.code }}" data-name="{{ t.name }}" {% if form.get('transporter_id')|string == t.id|string %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select>
         <div class="field-hint" id="gp-tr-hint"></div>
@@ -113,8 +115,8 @@
           <input type="text" inputmode="decimal" name="trip_charge" id="gp-trip" value="{{ form.get('trip_charge') or '' }}" placeholder="e.g. 500">
           <div class="field-hint">However many invoices or boxes are on this trip, the auto is paid this amount once. It is shared over the invoices by boxes only for the MIS.</div></div>
         <div id="gp-box-hint" class="field-hint"></div>
-        <div style="margin-top:8px"><label for="gp-veh">Vehicle no (optional)</label><input type="text" name="vehicle_no" id="gp-veh" value="{{ form.get('vehicle_no') or '' }}" maxlength="20"></div>
       </div>
+      <div style="margin-top:8px"><label for="gp-veh">Vehicle no</label><input type="text" name="vehicle_no" id="gp-veh" value="{{ form.get('vehicle_no') or '' }}" maxlength="20" style="text-transform:uppercase"></div>
       <div class="row">
         <div style="flex:1"><label>Dispatch date</label><input type="date" name="dispatch_date" value="{{ form.get('dispatch_date') or today.isoformat() }}" max="{{ today.isoformat() }}"></div>
         <div style="width:110px"><label>Time</label><input type="time" name="dispatch_time" value="{{ form.get('dispatch_time') or '' }}"></div>
@@ -179,6 +181,7 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const lines = new Map();
   let tripTouched = false, vehTouched = false;  // operator typed: keep their value, never refill
+  let vehAuto = '';  // v1.9.10: the number filled from the local auto's master (the only one a new auto may replace)
   const byId = new Map(OPEN.map((i) => [i.id, i]));
   const msg = $('#gp-scan-msg');
   const tbody = $('#gp-lines tbody');
@@ -200,7 +203,8 @@
       const pm = inv.plan_mode && $(`input[name=mode][value="${inv.plan_mode}"]`);
       if (pm) pm.checked = true;
       const t0 = inv.plan_tr || inv.last_tr;  // v1.9: else the garage last used for this delivery location
-      if (t0 && !$('#gp-tr').value) $('#gp-tr').value = String(t0);
+      // v1.9.10: not on a garage trip - there each row has its own garage and "All invoices to" is chosen on purpose
+      if (t0 && !$('#gp-tr').value && mode() !== 'TRANSPORTER') $('#gp-tr').value = String(t0);
     }
     const tr = document.createElement('tr');
     tr.dataset.id = inv.id;
@@ -231,8 +235,12 @@
   // ---- local-auto path: each invoice names its receiving transporter(s); a split gives some cases to a second one
   const TRN = {}; $$('#gp-tr option[value]').forEach((o) => { if (o.value) TRN[o.value] = o.dataset.name || o.textContent; });
   function fillRecv(tr, inv) {
+    if (inv.club_role === 'member') {  // v1.9.10: goes with the club's first invoice (same cartons, same garage)
+      const s = tr.querySelector('.rv1'); s.innerHTML = `<option value="">with ${esc(inv.club_lead || 'the first invoice')}</option>`;
+      s.disabled = true; tr.querySelector('.rv-split').hidden = true; return;
+    }
     const el = eligibility([{inv, tr}]), fill = (sel, blank) => {
-      const keep = sel.value; sel.innerHTML = (blank ? '<option value="">same as above</option>' : '<option value="">- none -</option>') +
+      const keep = sel.value; sel.innerHTML = (blank ? '<option value="">as "All invoices to"</option>' : '<option value="">- none -</option>') +
         Object.keys(el).filter((t) => !el[t].miss.length && (el[t].depotOk || ($('#gp-override') && $('#gp-override').checked)))
           .map((t) => `<option value="${t}">${esc(TRN[t] || t)}</option>`).join('');
       if (keep) sel.value = keep;
@@ -270,17 +278,22 @@
     });
     return out;
   }
-  function syncTransporters(rows, m) {
+  function syncTransporters(rows, m, perLine) {
     const sel = $('#gp-tr'), msgEl = $('#gp-elig-msg'), box = $('#gp-elig-box');
     const ov = !!($('#gp-override') && $('#gp-override').checked);
     const live = rows.length > 0 && (m === 'TRANSPORTER' || m === 'DIRECT');
     const el = live ? eligibility(rows) : null;
+    // v1.9.10: garage trips - every invoice has its own garage; this box only fills the rows left on "All invoices to",
+    // so it offers any garage with a rate for at least one of the areas
+    $('#gp-tr-label').textContent = perLine ? 'All invoices to (optional)' : 'Transporter';
+    msgEl.hidden = !!perLine;
+    const nAreas = new Set(rows.map((r) => r.inv.location)).size;
     let shown = 0, hiddenDepot = 0, hiddenRate = 0;
     $$('option', sel).forEach((o) => {
       if (!o.value) return;
       if (!el) { o.hidden = false; o.disabled = false; return; }
       const e = el[o.value];
-      const ok = e && !e.miss.length && (e.depotOk || ov);
+      const ok = e && (perLine ? e.miss.length < nAreas : !e.miss.length) && (e.depotOk || ov);
       o.hidden = !ok; o.disabled = !ok;
       if (ok) { shown++; o.textContent = o.dataset.name + (!e.depotOk ? ' (does not serve this depot - override)' : ''); }
       else if (e && !e.depotOk && !e.miss.length) hiddenDepot++;
@@ -351,7 +364,8 @@
     }
     $('#gp-trip-box').hidden = meth !== 'PER_TRIP';
     if (meth === 'PER_TRIP' && !tripTouched && !$('#gp-trip').value && auto.trip) $('#gp-trip').value = auto.trip.toFixed(2);
-    if (usesAuto && !vehTouched && !$('#gp-veh').value && auto.vehicle) $('#gp-veh').value = auto.vehicle;
+    if (usesAuto && !vehTouched && !$('#gp-veh').value && auto.vehicle) $('#gp-veh').value = vehAuto = auto.vehicle;
+    if (!usesAuto && vehAuto && $('#gp-veh').value === vehAuto) { $('#gp-veh').value = ''; vehAuto = ''; }  // no auto now: not its number
     const trip = parseFloat($('#gp-trip').value) || 0;
     const boxRate = (inv) => {  // same rule as the server: most specific active rate, else the auto's default
       let best = null, key = -1;
@@ -368,7 +382,7 @@
     rows.forEach(({inv, tr}) => {
       const c = parseInt(tr.querySelector('.cases-in').value, 10) || 0;
       cases += c;
-      if (inv.club_role === 'member') { tr._rate = 0; tr._cases = 0; return; }
+      if (inv.club_role === 'member') { tr._rate = 0; tr._cases = 0; tr._recv = null; return; }
       let rate = null;
       if (m === 'SELF') rate = 0;
       else if (m === 'OUTSIDE_AUTO') { rate = meth === 'PER_CASE' ? boxRate(inv) : null; if (meth === 'PER_CASE' && rate == null) noBox.push(inv); }
@@ -412,19 +426,21 @@
     const bal = total - (parseFloat(paid.value) || 0);
     $('#s-balance').textContent = total ? (bal > 0.005 ? `${fmt(bal)} to be billed by the transporter (TBB)` : 'Fully paid at dispatch') : '';
     if (!perLine) $$('.rvval').forEach((h) => { h.disabled = true; });
-    const elig = syncTransporters(rows, m);
+    const elig = syncTransporters(rows, m, perLine);
     const crossNeeded = syncConsignments(rows);
     const why = [];
     if (!rows.length) why.push('add at least one invoice');
     if (crossNeeded && !($('#gp-cross') && $('#gp-cross').checked)) why.push(CAN_GROUP ? 'tick "Group across companies" or remove the invoices of the other company' : 'these invoices are of different companies - you cannot group them');
     if (elig.none && !perLine && (m === 'TRANSPORTER' || m === 'DIRECT')) why.push('no eligible transporter for these areas');
     if ($('#gp-override') && $('#gp-override').checked && tid && !($('#gp-override-reason').value || '').trim()) why.push('give a reason for the override');
-    if (perLine) { if ([...lines.values()].some(({tr}) => !(tr._recv && tr._recv.length))) why.push('choose the receiving transporter of every invoice'); }
+    // v1.9.10: a club's other invoices ride in the first invoice's cartons (0 cases, its transporter) - never missing
+    const own = rows.filter(({inv}) => inv.club_role !== 'member');
+    if (perLine) { if (own.some(({tr}) => !(tr._recv && tr._recv.length))) why.push('choose the receiving transporter of every invoice'); }
     else if ((m === 'TRANSPORTER' || m === 'DIRECT') && !tid) why.push('choose the transporter');
     if ((m === 'OUTSIDE_AUTO' || ((m === 'TRANSPORTER' || m === 'DIRECT') && pk === 'OUTSIDE_AUTO')) && !aid) why.push('choose the local auto');
     if (meth === 'PER_TRIP' && !(trip > 0)) why.push('enter the trip charge');
     if (noBox.length) why.push(`no per-box rate for ${[...new Set(noBox.map((i) => i.location))].join(', ')} for this local auto`);
-    if (rows.some(({tr}) => !tr._cases)) why.push('enter cases for every invoice');
+    if (own.some(({tr}) => !tr._cases)) why.push('enter cases for every invoice');
     if (missing.length) why.push(`no rate for ${[...new Set(missing.map((i) => i.location))].join(', ')} on this transporter's rate card`);
     $('#gp-submit').disabled = why.length > 0;
     if ($('#gp-plan')) $('#gp-plan').disabled = why.length > 0;
@@ -470,7 +486,7 @@
   $$('input[name=mode], input[name=pickup_mode], input[name=auto_method]').forEach((r) => r.addEventListener('change', () => { $('#gp-paid-edited').value = '0'; recalc(); }));
   $('#gp-trip').addEventListener('input', () => { tripTouched = true; $('#gp-paid-edited').value = '0'; recalc(); });
   $('#gp-veh').addEventListener('input', () => { vehTouched = true; });
-  ['#gp-tr', '#gp-auto'].forEach((s) => $(s).addEventListener('change', () => { $('#gp-paid-edited').value = '0'; if (s === '#gp-auto') { tripTouched = false; vehTouched = false; $('#gp-trip').value = ''; $('#gp-veh').value = ''; $$('input[name=auto_method]').forEach((r) => { r.checked = false; }); } recalc(); }));
+  ['#gp-tr', '#gp-auto'].forEach((s) => $(s).addEventListener('change', () => { $('#gp-paid-edited').value = '0'; if (s === '#gp-auto') { tripTouched = false; $('#gp-trip').value = ''; if (vehAuto && $('#gp-veh').value === vehAuto) { $('#gp-veh').value = ''; vehAuto = ''; } $$('input[name=auto_method]').forEach((r) => { r.checked = false; }); } recalc(); }));
   $('#gp-paid').addEventListener('input', () => { $('#gp-paid-edited').value = '1'; recalc(); });
   if ($('#gp-override')) { $('#gp-override').addEventListener('change', recalc); $('#gp-override-reason').addEventListener('input', recalc); }
   if ($('#gp-cross')) {

@@ -22,7 +22,7 @@ from app.services import audit
 from app.services import case_service as cs
 from app.services.errors import BusinessError
 from app.services.scope import apply_invoice_scope, can_see_invoice, visible_cfas
-from app.services.utils import to_local
+from app.services.utils import norm_vehicle, to_local, vehicle_looks_valid
 
 MODULE = "LOADING"
 STATION = "loading"
@@ -55,13 +55,44 @@ def _require_open(lo: Loading) -> None:
         raise BusinessError(f"Loading {lo.number} is {lo.status.lower()} - open a new one")
 
 
+def _many(los) -> list[Loading]:
+    return [los] if isinstance(los, Loading) else list(los)
+
+
+def plan_loading_ids(fields: dict | None) -> list[int]:
+    """The loadings a vehicle plan was saved from: loading_id, plus with_ids (v1.9.10: other loads of the vehicle)."""
+    f = fields or {}
+    raw = [f.get("loading_id"), *str(f.get("with_ids") or "").split(",")]
+    return [int(x) for x in raw if x and str(x).strip().isdigit()]
+
+
 def plan_of(db: Session, lo: Loading):
     """The vehicle plan saved from this loading (Planned Loads), while it waits for its gatepass."""
     from app.models import LoadPlan
     for p in db.scalars(select(LoadPlan).where(LoadPlan.status.in_([LoadPlan.OPEN, "MAKING"]))):
-        if str((p.fields or {}).get("loading_id")) == str(lo.id):
+        if lo.id in plan_loading_ids(p.fields):
             return p
     return None
+
+
+def same_vehicle(db: Session, user: User, lo: Loading) -> list[Loading]:
+    """v1.9.10: the other open loads of this vehicle at this depot (several loaders) - offered on one gate pass."""
+    key = norm_vehicle(lo.vehicle_no)
+    return [o for o in open_loadings(db, user)
+            if o.id != lo.id and o.cfa_id == lo.cfa_id and norm_vehicle(o.vehicle_no) == key and plan_of(db, o) is None]
+
+
+def with_others(db: Session, user: User, lo: Loading, ids) -> list[Loading]:
+    """lo plus the chosen other loads; each must be an open load of the same vehicle and depot."""
+    others = {o.id: o for o in same_vehicle(db, user, lo)}
+    out = [lo]
+    for i in dict.fromkeys(ids or []):
+        if i == lo.id:
+            continue
+        if i not in others:
+            raise BusinessError(f"L-{i:04d} is not an open load of vehicle {lo.vehicle_no} - open the gate pass again")
+        out.append(others[i])
+    return out
 
 
 def _held_by_plan(db: Session, inv: Invoice) -> int | None:
@@ -81,15 +112,16 @@ def _require_unplanned(db: Session, lo: Loading) -> None:
                             "the load")
 
 
-def summary(db: Session, lo: Loading) -> list[dict]:
-    """Per invoice on the loading: {invoice, scanned, total, complete, short}."""
+def summary(db: Session, lo) -> list[dict]:
+    """Per invoice on the loading (or on several loads together): {invoice, scanned, total, complete, short}."""
+    los = _many(lo)
     per: "OrderedDict[int, dict]" = OrderedDict()
-    for c in _on(db, lo):
+    for c in (c for x in los for c in _on(db, x)):
         if c.invoice_id not in per:
             total = len(cs.label_first_cartons(db, c.invoice_id))
             per[c.invoice_id] = {"invoice": c.invoice, "scanned": 0, "total": total}
         per[c.invoice_id]["scanned"] += 1
-    shorts = set(lo.short_ids or [])
+    shorts = {i for x in los for i in (x.short_ids or [])}
     for r in per.values():
         r["short"] = r["invoice"].id in shorts and r["scanned"] < r["total"]
         r["complete"] = r["scanned"] >= r["total"] or r["short"]
@@ -97,14 +129,21 @@ def summary(db: Session, lo: Loading) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- start / scan / remove
-def start(db: Session, user: User, vehicle_no: str, cfa_id: int | None = None) -> Loading:
+class OddVehicle(BusinessError):
+    """v1.9.10: the number does not look like a registration number - the loader confirms it before the loading opens."""
+
+
+def start(db: Session, user: User, vehicle_no: str, cfa_id: int | None = None, *, confirmed: bool = False) -> Loading:
     if not user.can("case.print"):
         raise BusinessError("You are not authorised to load vehicles")
-    veh = " ".join((vehicle_no or "").upper().split())
+    veh = norm_vehicle(vehicle_no) or ""  # v1.9.10: no spaces or dashes, so loads of one vehicle match
     if len(veh) < 4:
         raise BusinessError("Type the vehicle number (for example MH40AB1234)")
     if len(veh) > 20:
         raise BusinessError("Vehicle number is too long")
+    if not confirmed and not vehicle_looks_valid(veh):
+        raise OddVehicle(f"{veh} does not look like a vehicle number (like CG04JC8381 - is there a letter O in place of "
+                         "a zero?). Correct it, or tick \"The number is right\" and start again")
     cfas = visible_cfas(db, user)
     cfa = next((c for c in cfas if c.id == cfa_id), None) if cfa_id else (cfas[0] if len(cfas) == 1 else None)
     if cfa is None:
@@ -270,9 +309,11 @@ def let_go_short(db: Session, user: User, lo: Loading, invoice_id: int, reason: 
 
 
 # ----------------------------------------------------------------------------- the gatepass
-def check_ready(db: Session, lo: Loading) -> list[dict]:
-    """Rows of the loading when it can become a gatepass; BusinessError naming the partial invoices otherwise."""
-    _require_open(lo)
+def check_ready(db: Session, lo) -> list[dict]:
+    """Rows of the loading(s) when they can become a gatepass; BusinessError naming the partial invoices otherwise.
+    v1.9.10: with several loads of one vehicle an invoice is complete when its cartons are on them together."""
+    for x in _many(lo):
+        _require_open(x)
     rows = summary(db, lo)
     if not rows:
         raise BusinessError("Nothing is loaded yet - scan the cartons first")
@@ -284,53 +325,73 @@ def check_ready(db: Session, lo: Loading) -> list[dict]:
     return rows
 
 
-def prepare_gatepass(db: Session, user: User, lo: Loading) -> dict:
+def prepare_gatepass(db: Session, user: User, lo) -> dict:
     """Before the builder opens: refuse partial invoices; a short invoice's carton count becomes what is loaded
-    (the Depot Manager approved it). Returns {ids, cases:{invoice_id: n}}."""
+    (the Depot Manager approved it). Returns {ids, cases:{invoice_id: n}}. lo: one loading or several (same vehicle)."""
     if not user.can("load.plan"):
         raise BusinessError("Only the Depot Manager can make the gate pass from a loading")
     rows = check_ready(db, lo)
+    names = " + ".join(x.number for x in _many(lo))
     for r in rows:
         inv = r["invoice"]
         if r["short"] and inv.boxes != r["scanned"]:
             audit.log(db, user, "OVERRIDE_APPLIED", "OVERRIDE", record_type="Invoice", record_id=inv.id,
                       ref=inv.invoice_no, field="BOXES", old=inv.boxes, new=r["scanned"],
-                      reason=f"Short load on {lo.number}")
+                      reason=f"Short load on {names}")
             inv.boxes_source, inv.boxes = "OVERRIDE", r["scanned"]
     mates = [i for i in cs.with_group_mates(db, [r["invoice"] for r in rows]) if i.id not in {r["invoice"].id for r in rows}]
     return {"ids": [r["invoice"].id for r in rows] + [i.id for i in mates],   # a club's other invoices ride along
             "cases": {**{r["invoice"].id: r["scanned"] for r in rows}, **{i.id: 0 for i in mates}}}
 
 
-def precheck(db: Session, user: User, loading_id: int) -> Loading:
-    """Before the builder creates the gatepass: the loading is open, in scope, and has no partial invoice."""
+def _ids(raw) -> list[int]:
+    return [int(x) for x in str(raw or "").split(",") if x.strip().isdigit()]
+
+
+def precheck(db: Session, user: User, loading_id: int, with_ids=(), opened_with=None) -> list[Loading]:
+    """Before the builder creates the gatepass: the loading(s) are open, in scope, of one vehicle, and have no partial
+    invoice. opened_with (v1.9.10): the invoices the gate pass form was opened with - a carton scanned onto the loads
+    after that (a new invoice) refuses the gate pass instead of silently staying off it."""
     if not user.can("load.plan"):
         raise BusinessError("Only the Depot Manager can make the gate pass from a loading")
-    lo = get(db, user, loading_id)
-    check_ready(db, lo)
-    return lo
+    los = with_others(db, user, get(db, user, loading_id), _ids(with_ids) if isinstance(with_ids, str) else with_ids)
+    rows = check_ready(db, los)
+    if opened_with is not None:
+        known = set(_ids(opened_with) if isinstance(opened_with, str) else opened_with)
+        new = [r["invoice"].invoice_no for r in rows if r["invoice"].id not in known]
+        if new:
+            raise BusinessError(f"{' + '.join(x.number for x in los)} changed after the gate pass was opened ("
+                                f"{', '.join(new)} scanned since) - press Make gate pass on the loading again")
+    return los
 
 
-def link_slip(db: Session, user: User, lo: Loading, slip: DispatchSlip) -> None:
-    """The builder made `slip` from this loading: tie them together. Raises BusinessError (the builder rolls back)."""
-    on = _on(db, lo)
+def link_slip(db: Session, user: User, lo, slip: DispatchSlip) -> None:
+    """The builder made `slip` from this loading (or several loads of one vehicle): tie them together.
+    Raises BusinessError (the builder rolls back)."""
+    los = _many(lo)
+    by_id = {x.id: x for x in los}
+    names = " + ".join(x.number for x in los)
+    on = [c for x in los for c in _on(db, x)]
     slip_invs = {ln.invoice_id for ln in slip.lines}
     loaded = {i.id for i in cs.with_group_mates(db, list({c.invoice_id: c.invoice for c in on}.values()))}
     if not slip_invs <= loaded:
-        raise BusinessError("The gatepass has an invoice that is not loaded on " + lo.number)
+        raise BusinessError("The gatepass has an invoice that is not loaded on " + names)
     for c in on:
         if c.invoice_id not in slip_invs:   # the invoice was dropped in the builder: its cartons come off
-            _take_back(c, lo)
+            _take_back(c, by_id[c.loading_id])
         elif c.slip_id != slip.id:
             raise BusinessError(f"Carton {c.case_code} was not tied to the gatepass - try again")
-    for inv_id in slip_invs & set(lo.short_ids or []):   # short invoices: the cartons left behind keep waiting
-        for c in cs.label_first_cartons(db, inv_id):
-            if c.loading_id is None:
-                c.left_loading_id = lo.id
+    for x in los:
+        for inv_id in slip_invs & set(x.short_ids or []):   # short invoices: the cartons left behind keep waiting
+            for c in cs.label_first_cartons(db, inv_id):
+                if c.loading_id is None:
+                    c.left_loading_id = x.id
     slip.verified_cases = len([c for c in on if c.invoice_id in slip_invs])  # already scanned while loading
-    lo.slip_id, lo.status = slip.id, Loading.MADE
-    audit.log(db, user, "LOADING_MADE", MODULE, record_type="Loading", record_id=lo.id, ref=lo.number,
-              details={"dispatch_no": slip.dispatch_no, "vehicle": lo.vehicle_no, "invoices": len(slip_invs)})
+    for x in los:
+        x.slip_id, x.status = slip.id, Loading.MADE
+        audit.log(db, user, "LOADING_MADE", MODULE, record_type="Loading", record_id=x.id, ref=x.number,
+                  details={"dispatch_no": slip.dispatch_no, "vehicle": x.vehicle_no, "invoices": len(slip_invs),
+                           **({"together_with": [y.number for y in los if y is not x]} if len(los) > 1 else {})})
 
 
 # ----------------------------------------------------------------------------- waiting to load

@@ -83,7 +83,9 @@ def _inv_json(db: Session, inv: Invoice, cache: dict | None = None) -> dict:
     cases = inv.boxes
     if club is not None:  # v1.9: the club's first invoice carries all the cartons, the others none
         cases = len(cs.label_first_cartons(db, inv.id)) if club.lead_invoice_id == inv.id else 0
+    lead = db.get(Invoice, club.lead_invoice_id) if club is not None and club.lead_invoice_id != inv.id else None
     return {"club_role": None if club is None else ("lead" if club.lead_invoice_id == inv.id else "member"),
+            "club_lead": lead.invoice_no if lead else None,
             "id": inv.id, "invoice_no": inv.invoice_no, "date": inv.invoice_date.strftime("%d-%m-%Y"),
             "customer": cu.name, "customer_id": cu.id, "type": cu.type_label, "location": inv.location.name,
             "location_id": inv.location_id, "company": inv.company.code, "company_label": inv.company_codes, "company_id": inv.company_id,
@@ -246,7 +248,8 @@ def create(request: Request, form=Depends(get_form), db: Session = Depends(get_d
                 parts = [x.split(":") for x in raw.split(",") if x.strip()]
                 recv[inv.id] = [(safe_int(p[0]), safe_int(p[1]) if len(p) > 1 else n_all) for p in parts]
         req.receivers = recv or None
-        loading = loading_service.precheck(db, user, safe_int(form.get("loading_id"))) if form.get("loading_id") else None
+        loading = loading_service.precheck(db, user, safe_int(form.get("loading_id")), form.get("with_ids") or (),
+                                           form.get("loaded_ids") or None) if form.get("loading_id") else None
         slip = ds.create_gatepass(db, user, invs, req, loading=loading)
         if loading is not None:  # v1.9: made from a loading - its cartons are already scanned
             loading_service.link_slip(db, user, loading, slip)

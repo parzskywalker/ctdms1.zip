@@ -104,7 +104,7 @@ def test_gatepass_many_invoices_priced_from_rate_card_print_then_gate_out(api, w
     assert slip.invoice_count == 2 and slip.total_cases == 10 and slip.total_charge == Decimal("550.00")   # 250 freight + the auto's 300 trip
     assert slip.payment_status == "PARTIAL" and slip.amount_paid == 300   # the auto is paid now, the freight is billed later (TBB)
     assert len(slip.snapshot["groups"]) == 2 and slip.snapshot["transporter"]["name"] == osho.name
-    assert "vehicle_no" not in slip.snapshot   # vehicle number is not on the gatepass any more
+    assert slip.snapshot["vehicle_no"] == slip.vehicle_no   # v1.9.10: the vehicle at the gate is printed again (any mode)
     # the gate scan is refused before printing (and there is no gate-out button any more)
     res = scan_gatepass_web(slip.id, "gate.raipur")
     assert not res["ok"] and "must be printed" in res["message"] and get_inv(a.id).status == "SLIP_GENERATED"
