@@ -1,0 +1,546 @@
+"""OSAI Helper's CTDMS tools (phase 1: read-only, trust auto) and its two screen tools.
+
+Rules every tool follows:
+* scope first - the same scope checks as the screens (apply_invoice_scope, apply_slip_scope, visible_cfas...), so the
+  agent never sees more than the person asking
+* totals, rankings and comparisons are worked out HERE (the AI only sees amounts as stand-ins and must not add them up)
+* field names matter: privacy.py lets public fields through, turns sensitive ones into stand-ins and DROPS any other
+  field - free text such as remarks and reasons never goes to the AI
+* `_sources` = links to the records used (shown under the answer, never sent to the AI)
+"""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, or_, select
+
+from app.config import get_settings
+from app.models import (
+    AuditLog, CaseScan, CFA, Company, Customer, DispatchCase, DispatchSlip, Invoice, InvoiceStatus, Loading, Location,
+    OutsideAuto, Transporter, TransporterRate, User,
+)
+from app.models.freight import RateStatus
+from app.osai.registry import MANAGER, OWNER, Context, level_of, register
+from app.services.scope import apply_invoice_scope, apply_slip_scope, can_see_invoice, visible_cfas, visible_customers
+from app.services.utils import money, norm_vehicle, to_local
+
+S = InvoiceStatus
+STATES = {"waiting": S.PRE_SLIP, "on_gatepass": [S.SLIP_GENERATED, S.SLIP_PRINTED], "gone_out": [S.DISPATCHED]}
+
+
+# ----------------------------------------------------------------------------- small helpers
+def _d(v) -> date | None:
+    if not v:
+        return None
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+def _words(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+def _pick(rows: list, text: str, name=lambda r: r.name):
+    """Best match for what the person typed: exact name, then the name containing it, then all its words."""
+    t = _words(text)
+    if not t:
+        return None, []
+    exact = [r for r in rows if _words(name(r)) == t]
+    if exact:
+        return exact[0], []
+    contains = [r for r in rows if t in _words(name(r))]
+    if len(contains) == 1:
+        return contains[0], []
+    words = [r for r in rows if all(w in _words(name(r)).split() or w in _words(name(r)) for w in t.split())]
+    cands = contains or words
+    if len(cands) == 1:
+        return cands[0], []
+    return None, cands[:6]
+
+
+def _cust(ctx, text):
+    return _pick(visible_customers(ctx.db, ctx.user), text)
+
+
+def _company(ctx, text):
+    from app.services.scope import visible_companies
+    rows = visible_companies(ctx.db, ctx.user, active_only=False)
+    hit = next((c for c in rows if (c.code or "").lower() == (text or "").strip().lower()), None)
+    return (hit, []) if hit else _pick(rows, text)
+
+
+def _transporter(ctx, text):
+    return _pick(list(ctx.db.scalars(select(Transporter))), text)
+
+
+def _area(ctx, text):
+    return _pick(list(ctx.db.scalars(select(Location))), text)
+
+
+def _ask_back(kind: str, cands: list, typed: str) -> dict:
+    """Two or more matches: the AI asks the person which one (names go out as stand-ins)."""
+    if not cands:
+        return {"found": 0, "note": f"No {kind} matches '{typed}'"}
+    key = {"customer": "customer", "principal": "principal", "transporter": "transporter"}.get(kind, "label")
+    return {"found": 0, "question": f"Which {kind}?", key: [c.name for c in cands]}
+
+
+def _utc(d: date, end=False) -> datetime:
+    tz = ZoneInfo(get_settings().timezone)
+    loc = datetime.combine(d, time.max if end else time.min).replace(tzinfo=tz)
+    return loc.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+def _dt_local(s: str | None) -> datetime | None:
+    """'2026-12-04T19:30' (India time) -> UTC naive."""
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(s).replace(" ", "T")[:16])
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=ZoneInfo(get_settings().timezone)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+def _people(db) -> dict:
+    return {u.username: (u.full_name or u.username) for u in db.scalars(select(User))}
+
+
+DATE_PROPS = {"date_from": {"type": "string", "description": "YYYY-MM-DD (from)"},
+              "date_to": {"type": "string", "description": "YYYY-MM-DD (to, inclusive)"}}
+
+
+# ----------------------------------------------------------------------------- invoices
+@register("find_invoices",
+          "Find invoices: by invoice number, customer, principal (company), transporter, delivery area, date range and "
+          "state (waiting = not on a gate pass yet, on_gatepass = gate pass made, gone_out = dispatched). Returns the "
+          "list (newest first) and the totals already added up.",
+          {"type": "object", "properties": {
+              "invoice_no": {"type": "string", "description": "the whole number or a part of it"},
+              "customer": {"type": "string"}, "principal": {"type": "string"}, "transporter": {"type": "string"},
+              "area": {"type": "string", "description": "delivery area / location, e.g. Bilaspur"},
+              **DATE_PROPS,
+              "date_basis": {"type": "string", "enum": ["invoice", "dispatch"],
+                             "description": "which date the range is on (default invoice; use dispatch for 'gaya/went')"},
+              "state": {"type": "string", "enum": ["waiting", "on_gatepass", "gone_out", "any"]},
+              "limit": {"type": "integer", "description": "rows to list, max 40"}}})
+def find_invoices(ctx: Context, invoice_no=None, customer=None, principal=None, transporter=None, area=None,
+                  date_from=None, date_to=None, date_basis=None, state=None, limit=None):
+    db, user = ctx.db, ctx.user
+    stmt = apply_invoice_scope(select(Invoice), user).where(Invoice.status != S.CANCELLED)
+    for kind, text, fn, col in (("customer", customer, _cust, Invoice.customer_id),
+                                ("principal", principal, _company, Invoice.company_id),
+                                ("transporter", transporter, _transporter, Invoice.transporter_id),
+                                ("area", area, _area, Invoice.location_id)):
+        if text:
+            hit, cands = fn(ctx, text)
+            if hit is None:
+                return _ask_back(kind, cands, text)
+            stmt = stmt.where(col == hit.id)
+    if invoice_no:
+        stmt = stmt.where(Invoice.invoice_no.ilike(f"%{invoice_no.strip()}%"))
+    col = Invoice.dispatch_date if date_basis == "dispatch" else Invoice.invoice_date
+    if _d(date_from):
+        stmt = stmt.where(col >= _d(date_from))
+    if _d(date_to):
+        stmt = stmt.where(col <= _d(date_to))
+    if state in STATES:
+        stmt = stmt.where(Invoice.status.in_(STATES[state]))
+    sub = stmt.subquery()
+    n, cases, freight = db.execute(select(func.count(), func.coalesce(func.sum(sub.c.boxes), 0),
+                                          func.coalesce(func.sum(sub.c.freight_amount), 0))).one()
+    lim = max(1, min(int(limit or 25), 40))
+    invs = list(db.scalars(stmt.order_by(Invoice.invoice_date.desc(), Invoice.id.desc()).limit(lim)))
+    rows = [{"invoice_no": i.invoice_no, "invoice_date": i.invoice_date.isoformat(),
+             "dispatch_date": i.dispatch_date.isoformat() if i.dispatch_date else None,
+             "customer": i.customer.name, "area": i.location.name if i.location else None,
+             "principal": i.company.name, "cases": i.boxes, "state": i.status_label, "gatepass": i.dispatch_no,
+             "transporter": i.transporter.name if i.transporter else None, "freight": i.freight_amount} for i in invs]
+    return {"found": int(n), "total": {"invoices": int(n), "cases": int(cases or 0), "freight": money(freight)},
+            "rows": rows, "more": max(0, int(n) - len(rows)),
+            "basis": "dispatch date" if date_basis == "dispatch" else "invoice date",
+            "_sources": [{"label": f"Invoice {i.invoice_no}", "url": f"/invoices/{i.id}"} for i in invs]}
+
+
+# ----------------------------------------------------------------------------- freight totals
+GROUPS = {"principal": "company-freight", "customer": "customer-freight", "transporter": "transporter",
+          "area": "location-freight", "day": "invoice-freight", "month": "company-freight"}
+
+
+@register("freight_summary",
+          "Transport cost (freight) totals, grouped by principal, transporter, area, customer, day or month, for a date "
+          "range (default: this month). Same numbers as the CTDMS reports (Company-wise etc., invoice date). Use it for "
+          "'kitna bhada / kharcha laga'. Rankings (most / least) come already sorted.",
+          {"type": "object", "properties": {
+              "group_by": {"type": "string", "enum": ["principal", "transporter", "area", "customer", "day", "month"]},
+              **DATE_PROPS,
+              "principal": {"type": "string"}, "transporter": {"type": "string"}, "area": {"type": "string"},
+              "customer": {"type": "string"}}})
+def freight_summary(ctx: Context, group_by="principal", date_from=None, date_to=None, principal=None, transporter=None,
+                    area=None, customer=None):
+    from app.services import reports as rp
+    db, user = ctx.db, ctx.user
+    today = ctx.today or date.today()
+    f = rp.Filters(date_from=_d(date_from) or today.replace(day=1), date_to=_d(date_to) or today)
+    for kind, text, fn, attr in (("principal", principal, _company, "company_id"),
+                                 ("transporter", transporter, _transporter, "transporter_id"),
+                                 ("area", area, _area, "location_id"), ("customer", customer, _cust, "customer_id")):
+        if text:
+            hit, cands = fn(ctx, text)
+            if hit is None:
+                return _ask_back(kind, cands, text)
+            setattr(f, attr, hit.id)
+    g = group_by if group_by in GROUPS else "principal"
+    keycol = {"principal": Company.name, "customer": Customer.name, "transporter": Transporter.name,
+              "area": Location.name, "day": Invoice.invoice_date,
+              "month": rp.month_expr(db, Invoice.invoice_date)}[g]
+    joins = {"principal": [Company], "customer": [Customer], "area": [(Location, Invoice.location_id == Location.id)],
+             "transporter": [(Transporter, Invoice.transporter_id == Transporter.id)], "day": [], "month": []}[g]
+    rows = rp._grouped(db, user, f, [("k", keycol)], joins)
+    rows.sort(key=lambda r: (r["freight"] or 0), reverse=True)
+    label = {"principal": "principal", "customer": "customer", "transporter": "transporter", "area": "area",
+             "day": "date", "month": "month"}[g]
+    groups = [{"rank": i + 1, label: (r["k"].isoformat() if isinstance(r["k"], date) else r["k"]),
+               "invoices": r["invoices"], "cases": r["boxes"], "freight": r["freight"],
+               "per_case": r["freight_per_box"]} for i, r in enumerate(rows)]
+    tot_cases = sum(r["boxes"] for r in rows)
+    tot_freight = money(sum((r["freight"] or Decimal(0)) for r in rows))
+    return {"found": len(groups), "group_by": g, "date_from": f.date_from.isoformat(), "date_to": f.date_to.isoformat(),
+            "basis": "invoice date (as the Company-wise report)", "groups": groups[:40],
+            "total": {"invoices": sum(r["invoices"] for r in rows), "cases": tot_cases, "freight": tot_freight,
+                      "per_case": money(tot_freight / tot_cases) if tot_cases else None},
+            "_sources": [{"label": "Report: " + GROUPS[g].replace("-", " "), "url": f"/reports/{GROUPS[g]}?{f.query()}"}]}
+
+
+# ----------------------------------------------------------------------------- rates
+@register("get_rate",
+          "The transporter rate card: rate per case for a transporter and delivery area on a date (default today), "
+          "with when it started, the previous rate and any later (future or waiting-for-approval) one.",
+          {"type": "object", "properties": {"transporter": {"type": "string"}, "area": {"type": "string"},
+                                            "on_date": {"type": "string", "description": "YYYY-MM-DD"}},
+           "required": ["transporter"]})
+def get_rate(ctx: Context, transporter=None, area=None, on_date=None):
+    from app.services import transporter_rate_service as trs
+    db = ctx.db
+    tr, cands = _transporter(ctx, transporter or "")
+    if tr is None:
+        return _ask_back("transporter", cands, transporter or "")
+    day = _d(on_date) or ctx.today or date.today()
+    stmt = select(TransporterRate).where(TransporterRate.transporter_id == tr.id)
+    if area:
+        loc, lc = _area(ctx, area)
+        if loc is None:
+            return _ask_back("area", lc, area)
+        stmt = stmt.where(TransporterRate.location_id == loc.id)
+    rows = list(db.scalars(stmt.order_by(TransporterRate.location_id, TransporterRate.effective_from)))
+    if not rows:
+        return {"found": 0, "transporter": tr.name, "note": "No rate on this transporter's rate card" +
+                (f" for {area}" if area else ""), "_sources": [{"label": f"Rate card {tr.name}", "url": f"/rate-cards/{tr.id}"}]}
+    items = []
+    for r in rows:
+        cur = r.status == RateStatus.APPROVED and r.covers(day)
+        items.append({"area": r.location.name, "rate": r.rate_per_case, "effective_from": r.effective_from.isoformat(),
+                      "effective_to": r.effective_to.isoformat() if r.effective_to else None,
+                      "rate_status": r.status, "is_current": cur,
+                      "scope": r.scope_label})
+    return {"found": len(items), "transporter": tr.name, "date": day.isoformat(), "items": items[-30:],
+            "note": "is_current = the approved rate used on that date",
+            "_sources": [{"label": f"Rate card {tr.name}", "url": f"/rate-cards/{tr.id}"}]}
+
+
+# ----------------------------------------------------------------------------- gate passes, loads, TBB
+def _slip_by_number(ctx, number: str):
+    t = (number or "").strip().upper()
+    stmt = apply_slip_scope(select(DispatchSlip), ctx.user)
+    slip = ctx.db.scalar(stmt.where(func.upper(DispatchSlip.dispatch_no) == t))
+    if slip is None and re.fullmatch(r"\d{1,6}", t):
+        slip = ctx.db.scalar(stmt.where(DispatchSlip.dispatch_no.like(f"%/{int(t):05d}")).order_by(DispatchSlip.id.desc()))
+    return slip
+
+
+@register("get_gatepass",
+          "One gate pass by its number (DS/RPR/2627/00016 or just 16 / 00016): what is on it, who carries it, vehicle, "
+          "cases, gone out or not, void, the loads it was made from and the charges.",
+          {"type": "object", "properties": {"number": {"type": "string"}}, "required": ["number"]})
+def get_gatepass(ctx: Context, number=None):
+    from app.services import dispatch_service as ds
+    slip = _slip_by_number(ctx, number or "")
+    if slip is None:
+        return {"found": 0, "note": f"No gate pass {number} that you can see"}
+    invs = ds.slip_invoices(ctx.db, slip)
+    loads = list(ctx.db.scalars(select(Loading).where(Loading.slip_id == slip.id)))
+    return {"found": 1, "dispatch_no": slip.dispatch_no, "date": slip.dispatch_date.isoformat() if slip.dispatch_date else None,
+            "mode": slip.mode_label, "transporter": slip.transporter.name if slip.transporter else None,
+            "auto": slip.outside_auto.name if slip.outside_auto else None, "vehicle": slip.vehicle_no,
+            "cases": slip.total_cases, "invoices": slip.invoice_count, "freight": slip.freight_total,
+            "auto_charge": slip.auto_charge, "charge": slip.total_charge, "paid": slip.amount_paid,
+            "payment": slip.payment_status, "void": slip.is_void,
+            "gone_out": to_local(slip.gate_out_at).isoformat(timespec="minutes") if slip.gate_out_at else None,
+            "loadings": [lo.number for lo in loads],
+            "invoice_list": [{"invoice_no": i.invoice_no, "customer": i.customer.name,
+                              "area": i.location.name if i.location else None, "cases": i.boxes, "state": i.status_label}
+                             for i in invs][:40],
+            "_sources": [{"label": f"Gate pass {slip.dispatch_no}", "url": f"/gatepass/{slip.id}"}]}
+
+
+@register("get_loading",
+          "Loads (vehicles being loaded): by load number (L-0030 or 30) or vehicle number; without either, all open "
+          "loads. Shows each invoice's cartons loaded / total, short ones, and the gate pass if made.",
+          {"type": "object", "properties": {"number": {"type": "string"}, "vehicle": {"type": "string"}}})
+def get_loading(ctx: Context, number=None, vehicle=None):
+    from app.services import loading_service as ls
+    db = ctx.db
+    cfa_ids = [c.id for c in visible_cfas(db, ctx.user, active_only=False)]
+    stmt = select(Loading).where(Loading.cfa_id.in_(cfa_ids))
+    if number:
+        m = re.search(r"\d+", number)
+        stmt = stmt.where(Loading.id == int(m.group(0))) if m else stmt.where(Loading.id == -1)
+    elif vehicle:
+        key = norm_vehicle(vehicle)
+        stmt = stmt.where(Loading.vehicle_no.in_([v for (v,) in db.execute(select(Loading.vehicle_no).distinct())
+                                                  if norm_vehicle(v) == key]))
+    else:
+        stmt = stmt.where(Loading.status == Loading.OPEN)
+    los = list(db.scalars(stmt.order_by(Loading.id.desc()).limit(10)))
+    out = []
+    for lo in los:
+        rows = ls.summary(db, lo)
+        out.append({"loading": lo.number, "vehicle": lo.vehicle_no, "status": lo.status,
+                    "started": to_local(lo.created_at).isoformat(timespec="minutes"), "by": lo.created_by.full_name,
+                    "gatepass": lo.slip.dispatch_no if lo.slip else None,
+                    "invoice_list": [{"invoice_no": r["invoice"].invoice_no, "customer": r["invoice"].customer.name,
+                                      "loaded": r["scanned"], "total": r["total"], "complete": r["complete"],
+                                      "short": r["short"]} for r in rows]})
+    return {"found": len(out), "loadings": out,
+            "_sources": [{"label": f"Loading {lo.number}", "url": f"/loadings/{lo.id}"} for lo in los]}
+
+
+@register("tbb_due",
+          "Money still to pay transporters / autos (TBB, to be billed) and cash paid at dispatch, by transporter - the "
+          "dashboard's 'TBB left to pay'. Optional transporter and date range (dispatch date).",
+          {"type": "object", "properties": {"transporter": {"type": "string"}, **DATE_PROPS}})
+def tbb_due(ctx: Context, transporter=None, date_from=None, date_to=None):
+    from app.services import dashboard
+    from app.services.reports import Filters
+    f = Filters(date_from=_d(date_from), date_to=_d(date_to))
+    if transporter:
+        tr, cands = _transporter(ctx, transporter)
+        if tr is None:
+            return _ask_back("transporter", cands, transporter)
+        f.transporter_id = tr.id
+    d = dashboard.freight_payments(ctx.db, ctx.user, f)
+    return {"found": len(d["tbb_by_party"]), "tbb": d["tbb_due"], "count": d["tbb_slips"], "paid": d["cash_paid"],
+            "items": [{"transporter": r["label"], "trips": r["slips"], "tbb": r["due"]} for r in d["tbb_by_party"]],
+            "note": "tbb = still to pay; paid = cash paid at dispatch",
+            "_sources": [{"label": "Dashboard", "url": "/"}]}
+
+
+# ----------------------------------------------------------------------------- history: who did what, when
+ACTION_WORDS = {
+    "SLIP_GENERATED": "invoice put on gate pass", "GATEPASS_GENERATED": "gate pass made", "SLIP_PRINTED": "gate pass printed",
+    "SLIP_REPRINTED": "gate pass reprinted", "GATEPASS_VOIDED": "gate pass voided", "SLIP_VOIDED": "gate pass voided",
+    "GATEPASS_UNVOIDED": "gate pass put back", "GATE_OUT": "gone out (gate scan)", "GATE_OUT_BLOCKED": "gate scan refused",
+    "DISPATCH_COMPLETED": "dispatched", "LABELS_PRINTED": "labels printed", "LABELS_REPRINTED": "labels reprinted",
+    "LABELS_FAILED": "label print failed", "CASES_GENERATED": "carton labels made", "CASES_BOUND": "cartons tied to gate pass",
+    "LOADING_STARTED": "loading started", "LOADING_MADE": "load made into a gate pass", "LOADING_CANCELLED": "loading cancelled",
+    "LOADING_INVOICE_TAKEN_OFF": "invoice taken off the load", "LOADING_CARTON_REMOVED": "carton taken off the load",
+    "LOADING_SHORT": "invoice let go short", "LOADING_MAKE_REFUSED": "make gate pass refused",
+    "GATEPASS_REFUSED": "gate pass refused", "INVOICES_CLUBBED": "invoices clubbed", "INVOICES_UNCLUBBED": "invoices un-clubbed",
+    "IMPORT_COMMITTED": "imported", "INVOICE_CORRECTED": "invoice corrected", "INVOICE_REMOVED": "invoice removed",
+    "LR_ENTERED": "LR entered", "PAWATI_GENERATED": "Garage Pawati made", "PAWATI_PRINTED": "Garage Pawati printed",
+    "PAWATI_REPRINTED": "Garage Pawati reprinted", "PAWATI_RECEIVED": "Garage Pawati received", "SIGNATURE_PHOTO": "signature photo",
+    "OVERRIDE_REQUESTED": "change requested", "OVERRIDE_APPROVED": "change approved", "OVERRIDE_APPLIED": "change applied",
+    "TRATE_PROPOSED": "rate proposed", "TRATE_APPROVED": "rate approved", "TRATE_VERSION_CLOSED": "old rate closed",
+    "BOXES_ENTERED": "cases entered",
+}
+
+
+REFUSED = {"GATE_OUT_BLOCKED", "GATEPASS_REFUSED", "LOADING_MAKE_REFUSED"}
+
+
+def _event(a: AuditLog, people: dict) -> dict:
+    ev = {"time": to_local(a.ts).isoformat(timespec="seconds"),
+          "what": ACTION_WORDS.get(a.action, a.action.lower().replace("_", " ")),
+          "action": a.action, "by": people.get(a.username, a.username) if a.username != "system" else "system",
+          "code": a.ref if a.record_type in ("DispatchSlip", "Loading", "Invoice") else None}
+    if a.action in REFUSED and a.reason:
+        ev["note"] = a.reason[:300]          # CTDMS's own refusal message (names in it become stand-ins)
+    return ev
+
+
+@register("record_history",
+          "The full story of ONE record from the audit log - who did what and when: an invoice (number), a gate pass "
+          "(number) or a load (L-number). Use it for 'kahan gaya', 'kisne kiya', 'kab hua'.",
+          {"type": "object", "properties": {"invoice_no": {"type": "string"}, "gatepass": {"type": "string"},
+                                            "loading": {"type": "string"}}})
+def record_history(ctx: Context, invoice_no=None, gatepass=None, loading=None):
+    db, people = ctx.db, _people(ctx.db)
+    conds, src, title = [], [], None
+    if invoice_no:
+        inv = db.scalar(apply_invoice_scope(select(Invoice), ctx.user).where(Invoice.invoice_no == invoice_no.strip()))
+        if inv is None:
+            inv = db.scalar(apply_invoice_scope(select(Invoice), ctx.user).where(
+                Invoice.invoice_no.ilike(f"%{invoice_no.strip()}%")).limit(1))
+        if inv is None:
+            return {"found": 0, "note": f"No invoice {invoice_no} that you can see"}
+        title = f"Invoice {inv.invoice_no}"
+        conds.append((AuditLog.record_type == "Invoice") & (AuditLog.record_id == str(inv.id)))
+        if inv.dispatch_slip_id:
+            conds.append((AuditLog.record_type == "DispatchSlip") & (AuditLog.record_id == str(inv.dispatch_slip_id)))
+        loads = {c.loading_id or c.left_loading_id for c in db.scalars(select(DispatchCase).where(
+            DispatchCase.invoice_id == inv.id)) if (c.loading_id or c.left_loading_id)}
+        for lid in loads:
+            conds.append((AuditLog.record_type == "Loading") & (AuditLog.record_id == str(lid)))
+        conds.append(AuditLog.ref.like(f"%{inv.invoice_no}%"))
+        if getattr(inv, "import_batch_id", None):          # its import is recorded once for the whole file
+            conds.append((AuditLog.record_type == "ImportBatch") & (AuditLog.record_id == str(inv.import_batch_id)))
+        src.append({"label": title, "url": f"/invoices/{inv.id}"})
+    elif gatepass:
+        slip = _slip_by_number(ctx, gatepass)
+        if slip is None:
+            return {"found": 0, "note": f"No gate pass {gatepass} that you can see"}
+        title = f"Gate pass {slip.dispatch_no}"
+        conds.append((AuditLog.record_type == "DispatchSlip") & (AuditLog.record_id == str(slip.id)))
+        conds.append(AuditLog.ref == slip.dispatch_no)
+        src.append({"label": title, "url": f"/gatepass/{slip.id}"})
+    elif loading:
+        m = re.search(r"\d+", loading)
+        lo = db.get(Loading, int(m.group(0))) if m else None
+        if lo is None or lo.cfa_id not in {c.id for c in visible_cfas(db, ctx.user, active_only=False)}:
+            return {"found": 0, "note": f"No load {loading} that you can see"}
+        title = f"Loading {lo.number}"
+        conds.append((AuditLog.record_type == "Loading") & (AuditLog.record_id == str(lo.id)))
+        src.append({"label": title, "url": f"/loadings/{lo.id}"})
+    else:
+        return {"found": 0, "note": "Say which invoice, gate pass or load"}
+    rows = list(db.scalars(select(AuditLog).where(or_(*conds)).order_by(AuditLog.ts).limit(120)))
+    events = [_event(a, people) for a in rows]
+    if invoice_no and not any(e["action"] == "IMPORT_COMMITTED" for e in events) and getattr(inv, "imported_at", None):
+        events.insert(0, {"time": to_local(inv.imported_at).isoformat(timespec="seconds"), "what": "imported",
+                          "action": "IMPORTED", "by": None, "code": inv.invoice_no})
+    return {"found": len(events), "label": title, "history": events, "_sources": src}
+
+
+@register("recent_activity",
+          "What happened in a time window (India time), e.g. Friday 19:20 to 20:00: gate passes, loads, labels, clubs, "
+          "refusals - with who and when, only for records the person may see. Use it to investigate 'us din kya hua'. "
+          "Window up to 2 days.",
+          {"type": "object", "properties": {
+              "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM India time"},
+              "end": {"type": "string", "description": "YYYY-MM-DDTHH:MM India time"},
+              "person": {"type": "string", "description": "optional: only this user's actions"}},
+           "required": ["start", "end"]}, min_level=MANAGER)
+def recent_activity(ctx: Context, start=None, end=None, person=None):
+    db, user, people = ctx.db, ctx.user, _people(ctx.db)
+    a, b = _dt_local(start), _dt_local(end)
+    if not a or not b or b <= a:
+        return {"found": 0, "note": "Give a start and end like 2026-12-04T19:20"}
+    b = min(b, a + timedelta(days=2))
+    stmt = select(AuditLog).where(AuditLog.ts >= a, AuditLog.ts <= b, AuditLog.action.notin_(["LOGIN", "LOGOUT"]))
+    if person:
+        names = [u for u, full in people.items() if _words(person) in _words(full) or _words(person) in _words(u)]
+        stmt = stmt.where(AuditLog.username.in_(names or ["-"]))
+    cfas = {c.id for c in visible_cfas(db, user, active_only=False)}
+    owner = level_of(user) == OWNER
+    out = []
+    for ev in db.scalars(stmt.order_by(AuditLog.ts).limit(400)):
+        ok = owner
+        if not ok and ev.record_type == "Invoice" and ev.record_id and ev.record_id.isdigit():
+            inv = db.get(Invoice, int(ev.record_id))
+            ok = bool(inv and can_see_invoice(user, inv))
+        elif not ok and ev.record_type in ("DispatchSlip", "Loading") and ev.record_id and ev.record_id.isdigit():
+            obj = db.get(DispatchSlip if ev.record_type == "DispatchSlip" else Loading, int(ev.record_id))
+            ok = bool(obj and obj.cfa_id in cfas)
+        if ok:
+            out.append(_event(ev, people))
+    return {"found": len(out), "date_from": to_local(a).isoformat(timespec="minutes"),
+            "date_to": to_local(b).isoformat(timespec="minutes"), "history": out[:150],
+            "note": "Only what CTDMS records; screens opened without saving are not in the history"}
+
+
+SCAN_WORDS = {"INVALID": "not a CTDMS carton code", "TRAINING": "training label", "UNKNOWN": "unknown carton",
+              "VOID": "void label", "NOT_LABEL_FIRST": "label not made at Labels to Print",
+              "NOT_PRINTED": "label not printed yet", "ALREADY_OUT": "carton already gone out",
+              "ON_GATEPASS": "carton already on a gate pass", "DUPLICATE": "scanned twice",
+              "OTHER_LOADING": "carton belongs to another load", "OTHER_DEPOT": "carton of another depot",
+              "IN_PLAN": "invoice is in a vehicle plan", "NOT_ON_LOADING": "carton not on this load",
+              "WRONG_GATEPASS": "wrong gate pass scanned", "NOT_CLEARED": "gate pass not cleared to go out"}
+
+
+@register("refusals",
+          "Things CTDMS refused in a date range: carton scans refused at loading or at the gate (with the reason), "
+          "gate scans refused, gate passes and 'make gate pass' refused. Use it for 'scan kyu nahi hua', "
+          "'guard ne bola nahi ho raha'.",
+          {"type": "object", "properties": {**DATE_PROPS, "invoice_no": {"type": "string"}}})
+def refusals(ctx: Context, date_from=None, date_to=None, invoice_no=None):
+    db, user = ctx.db, ctx.user
+    today = ctx.today or date.today()
+    a, b = _d(date_from) or today, _d(date_to) or _d(date_from) or today
+    stmt = (select(CaseScan, DispatchCase, Invoice).join(DispatchCase, DispatchCase.id == CaseScan.case_id, isouter=True)
+            .join(Invoice, Invoice.id == DispatchCase.invoice_id, isouter=True)
+            .where(CaseScan.scanned_at >= _utc(a), CaseScan.scanned_at <= _utc(b, end=True),
+                   CaseScan.result.notin_(["OK", "REMOVED", "GONE_OUT", "PAWATI_OK"])))
+    if invoice_no:
+        stmt = stmt.where(Invoice.invoice_no.ilike(f"%{invoice_no.strip()}%"))
+    out = []
+    for scan, case, inv in db.execute(stmt.order_by(CaseScan.scanned_at.desc()).limit(200)):
+        if inv is not None and not can_see_invoice(user, inv):
+            continue
+        out.append({"time": to_local(scan.scanned_at).isoformat(timespec="seconds"),
+                    "where": "gate" if (scan.station or "").startswith("gate") or scan.slip_id else (scan.station or "loading"),
+                    "result": SCAN_WORDS.get(scan.result, scan.result.lower()), "code": scan.scanned_code[:20],
+                    "invoice_no": inv.invoice_no if inv else None})
+    people = _people(db)
+    evs = list(db.scalars(select(AuditLog).where(
+        AuditLog.ts >= _utc(a), AuditLog.ts <= _utc(b, end=True),
+        AuditLog.action.in_(["GATE_OUT_BLOCKED", "GATEPASS_REFUSED", "LOADING_MAKE_REFUSED"])).order_by(AuditLog.ts.desc()).limit(100)))
+    return {"found": len(out) + len(evs), "date_from": a.isoformat(), "date_to": b.isoformat(), "refusals": out[:80],
+            "history": [_event(e, people) for e in evs],
+            "note": "Refusals of 'make gate pass' and of the gate pass form are recorded from v1.10 on"}
+
+
+# ----------------------------------------------------------------------------- the screen: light up the next steps
+@register("show_steps",
+          "Light up, in yellow on the person's screen, where to click / choose / type, as numbered steps. Each step: "
+          "text (short, the person's language) and EITHER target = an id from the screen report (fields / buttons / "
+          "grey_buttons ids like e12) OR target_text = the visible label or button text (e.g. 'Local auto'), and "
+          "optionally url = a CTDMS screen to open first (e.g. /loadings) when the place is on another screen.",
+          {"type": "object", "properties": {
+              "steps": {"type": "array", "items": {"type": "object", "properties": {
+                  "text": {"type": "string"}, "target": {"type": "string"}, "target_text": {"type": "string"},
+                  "url": {"type": "string"}}, "required": ["text"]}},
+              "why": {"type": "string", "description": "one line: what was wrong"}}, "required": ["steps"]}, ui=True)
+def show_steps(ctx: Context, steps=None, why=None):
+    ids = set()
+    for sect in ("fields", "buttons", "grey_buttons", "links"):
+        ids |= {str(x.get("id")) for x in (ctx.screen.get(sect) or []) if isinstance(x, dict) and x.get("id")}
+    clean = []
+    for s in (steps or [])[:8]:
+        if not isinstance(s, dict) or not s.get("text"):
+            continue
+        step = {"text": str(s["text"])[:200]}
+        if s.get("target") and str(s["target"]) in ids:            # only boxes that really are on this screen
+            step["target"] = str(s["target"])
+        if s.get("target_text"):
+            step["target_text"] = str(s["target_text"])[:80]
+        url = str(s.get("url") or "")
+        if url.startswith("/") and not url.startswith("//"):
+            step["url"] = url[:200]
+        clean.append(step)
+    return {"shown": len(clean), "why": why, "_steps": clean}
+
+
+@register("remember_fact",
+          "Suggest a business fact worth remembering for next time (e.g. 'Y Medicals is the same customer as "
+          "CUSTOMER_4', 'Principal X changes rates every April'). Nothing is saved until the person confirms it.",
+          {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}, trust="suggest")
+def remember_fact(ctx: Context, fact=None):
+    fact = (fact or "").strip()[:300]
+    return {"pending": bool(fact), "note": "asked the person to confirm", "_fact": fact or None}

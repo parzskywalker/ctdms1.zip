@@ -138,6 +138,8 @@ def loading_make(loading_id: int, request: Request, form=Depends(get_form), db: 
         plan = ls.prepare_gatepass(db, user, los)
     except BusinessError as e:
         db.rollback()
+        from app.web.gatepass_routes import _record_refusal
+        _record_refusal(db, user, "LOADING_MAKE_REFUSED", "Loading", lo.id, lo.number, [e.message])
         flash(request, f"Cannot make the gate pass yet - {e.message}. Scan the missing cartons, take the invoice off, or "
                        "(Depot Manager) let it go short.", "error")
         return redirect(f"/loadings/{lo.id}")

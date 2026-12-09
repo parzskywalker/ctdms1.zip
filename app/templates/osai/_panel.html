@@ -1,0 +1,29 @@
+{# v1.10 (AI agent): OSAI Helper side panel. Shown only to logins with ai.use, never in Guided Training; it reveals itself
+   only when the helper is switched on (/osai/status). #}
+<button type="button" id="osai-btn" class="osai-btn no-print" hidden title="OSAI Helper - ask anything about CTDMS (Alt+A)" aria-keyshortcuts="Alt+A">
+  <span class="osai-dot" aria-hidden="true"></span>OSAI <kbd class="kh">Alt+A</kbd></button>
+<aside id="osai" class="osai no-print" hidden aria-label="OSAI Helper" data-csrf="{{ csrf }}">
+  <header class="osai-head">
+    <b>OSAI Helper</b><span class="osai-sub">CTDMS ka junior · Hindi / English</span>
+    <button type="button" class="osai-x" id="osai-close" aria-label="Close OSAI Helper (Esc)" title="Close (Esc)">&times;</button>
+  </header>
+  <div class="osai-msgs" id="osai-msgs" role="log" aria-live="polite">
+    <div class="osai-m osai-bot">Namaste! Is screen par kya atka hai? Likhiye ya 🎤 dabakar boliye. Main screen khud dekh leta hoon.</div>
+  </div>
+  <div class="osai-steps" id="osai-steps" hidden>
+    <span id="osai-step-txt"></span>
+    <button type="button" class="btn btn-sm" id="osai-go" hidden>Take me there</button>
+    <button type="button" class="btn btn-sm btn-primary" id="osai-next">Next ▸</button>
+    <button type="button" class="btn btn-sm btn-ghost" id="osai-clear" title="Remove the yellow marks">Clear</button>
+  </div>
+  <form class="osai-ask" id="osai-form" autocomplete="off">
+    <textarea id="osai-q" rows="2" placeholder="Jaise: ye button kyu nahi chal raha / kal Bilaspur kitna maal gaya" aria-label="Your question"></textarea>
+    <div class="osai-bar">
+      <button type="button" class="btn btn-sm" id="osai-mic" title="Speak (Hindi / English)" aria-label="Speak your question">🎤</button>
+      <label class="osai-pic"><input type="checkbox" id="osai-shot" checked> screen picture</label>
+      <span class="osai-note">Customer ke naam / amount mat boliye</span>
+      <button type="submit" class="btn btn-sm btn-primary" id="osai-send">Ask ⏎</button>
+    </div>
+  </form>
+</aside>
+<script src="/static/js/osai.js?v={{ app_version }}"></script>

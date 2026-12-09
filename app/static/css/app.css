@@ -687,3 +687,53 @@ label { font-size: 12.5px; color: var(--ink-2); }
   .dash-group .kpis { grid-template-columns: 1fr 1fr; } .dash-group .kpi .val { font-size: 22px; }
   .dash-steps { grid-template-columns: 1fr 1fr; } .dash-steps a:nth-child(2) { border-right: 0; } .dash-steps a:nth-child(-n+2) { border-bottom: 1px solid var(--dg-line); }
 }
+
+/* v1.10 (AI agent) - OSAI Helper panel and its yellow highlight (the one accent CTDMS keeps for the agent) */
+:root { --osai-hl: #facc15; --osai-ink: #1d1d1f; }
+.osai-btn { position: fixed; right: 16px; bottom: 44px; z-index: 60; display: inline-flex; align-items: center; gap: 6px;
+  background: var(--brand); color: #fff; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600;
+  box-shadow: 0 4px 14px rgba(16,35,58,.25); cursor: pointer; }
+.osai-btn .kh { background: rgba(255,255,255,.18); color: #fff; border: 0; }
+.osai-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--osai-hl); box-shadow: 0 0 0 2px rgba(250,204,21,.35); }
+body.osai-open .osai-btn { display: none; }
+.osai { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 100vw); z-index: 70; background: var(--surface);
+  border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(16,35,58,.12); display: flex; flex-direction: column; }
+.osai-head { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.osai-head b::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--osai-hl); margin-right: 6px; }
+.osai-sub { color: var(--muted); font-size: 12px; flex: 1; }
+.osai-x { background: none; border: 0; font-size: 22px; line-height: 1; cursor: pointer; color: var(--muted); }
+.osai-msgs { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.osai-m { padding: 8px 12px; border-radius: 12px; max-width: 92%; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.osai-me { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
+.osai-bot { align-self: flex-start; background: var(--brand-soft); color: var(--ink); border-bottom-left-radius: 4px; }
+.osai-err { background: var(--warn-soft); color: var(--warn); }
+.osai-wait::after { content: " ⏳"; }
+.osai-src, .osai-fb, .osai-fact { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.osai-src a { color: var(--brand); }
+.osai-fb .btn, .osai-fact .btn { padding: 0 6px; min-height: 0; }
+.osai-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px; background: var(--osai-hl);
+  color: var(--osai-ink); font-weight: 600; font-size: 13px; }
+.osai-steps span { flex: 1 1 100%; }
+.osai-ask { border-top: 1px solid var(--line); padding: 10px 16px 14px; }
+.osai-ask textarea { width: 100%; resize: vertical; min-height: 52px; }
+.osai-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.osai-bar .btn-primary { margin-left: auto; }
+.osai-pic { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.osai-note { font-size: 11px; color: var(--muted); }
+#osai-mic.on { background: var(--err); color: #fff; }
+/* the yellow highlight: a thin dark line inside a yellow glow, so it shows on white and on dark screens */
+.osai-hl { outline: 2px solid var(--osai-ink) !important; outline-offset: 1px; position: relative; z-index: 5;
+  box-shadow: 0 0 0 6px var(--osai-hl), 0 0 0 12px rgba(250,204,21,.35) !important; border-radius: 6px;
+  animation: osai-pulse 1.6s ease-in-out infinite; }
+@keyframes osai-pulse { 50% { box-shadow: 0 0 0 6px var(--osai-hl), 0 0 0 18px rgba(250,204,21,.18) !important; } }
+.osai-badge { position: absolute; top: -12px; left: -12px; z-index: 6; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--osai-hl); color: var(--osai-ink); border: 2px solid var(--osai-ink); font: 700 12px/20px system-ui, sans-serif;
+  text-align: center; pointer-events: none; }
+.osai-tip { position: absolute; left: 0; top: calc(100% + 14px); z-index: 6; background: var(--osai-hl); color: var(--osai-ink);
+  border-radius: 8px; padding: 6px 10px; font: 600 13px/1.35 system-ui, sans-serif; max-width: 320px; width: max-content;
+  box-shadow: 0 4px 12px rgba(0,0,0,.18); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .osai-hl { animation: none; } }
+@media (max-width: 700px) { .osai { top: auto; height: 82vh; width: 100vw; border-left: 0; border-top: 1px solid var(--line);
+  border-radius: 16px 16px 0 0; } .osai-btn { bottom: 64px; right: 12px; } }
+@media print { .osai, .osai-btn, .osai-badge, .osai-tip { display: none !important; } .osai-hl { outline: 0 !important; box-shadow: none !important; } }
+@media (min-width: 701px) { body.osai-open .main { margin-right: min(400px, 100vw); } }  /* the page moves aside, the panel never hides it */

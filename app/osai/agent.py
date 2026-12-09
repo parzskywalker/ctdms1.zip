@@ -1,0 +1,227 @@
+"""The agent loop: a question (+ the screen) -> tools -> an answer with its sources and the steps to light up.
+
+Every step lands in the action log: the QUESTION (real text, screen path, angry flag), each TOOL_CALL (real input,
+short output), the ANSWER (real text, sources, steps, exactly what was sent to the AI - masked -, model, tokens,
+cost, time) or an ERROR / BUSY / OFF. The AI only ever sees stand-ins (see privacy.py).
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.models import OsaiConversation, OsaiFact
+from app.osai import ctdms_tools  # noqa: F401  (registers the tools)
+from app.osai import models as model_cfg
+from app.osai.log import is_angry, questions_today, record
+from app.osai.privacy import Standins
+from app.osai.profiles import PROFILES
+from app.osai.providers import FakeProvider, GeminiProvider, ProviderError, tool_result_turn
+from app.osai.registry import Context, level_of, tools_for
+from app.services import settings_service as cfg
+from app.models.base import utcnow
+from app.services.utils import local_now, local_today
+
+HANDBOOK = Path(__file__).with_name("handbook.md")
+MAX_ROUNDS = 6
+KEEP_CHUNKS = 4            # earlier questions kept for follow-ups ("aur Gudda ka?")
+_test_provider = None      # tests put a FakeProvider with a script here
+
+
+def handbook() -> str:
+    try:
+        return HANDBOOK.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def provider_for(db):
+    """(provider, model name) or (None, reason) when the helper cannot run."""
+    if _test_provider is not None:
+        return _test_provider, "practice"
+    s = get_settings()
+    name = cfg.get(db, "osai.model") or model_cfg.DEFAULT_MODEL
+    if (s.osai_provider or "").lower() == "fake" or model_cfg.info(name)["provider"] == "fake":
+        return FakeProvider(), "practice"
+    if not (s.gemini_api_key or "").strip():
+        return None, "No AI key yet (CTDMS_GEMINI_API_KEY in .env)"
+    return GeminiProvider(s.gemini_api_key.strip(), name), name
+
+
+def status(db, user) -> dict:
+    on = bool(cfg.get(db, "osai.enabled"))
+    prov, info = provider_for(db) if on else (None, "Switched off (System Settings > OSAI agents)")
+    allowed = bool(user and user.can("ai.use"))
+    return {"enabled": on and prov is not None and allowed, "switched_on": on, "allowed": allowed,
+            "reason": None if prov is not None else info, "model": info if prov is not None else None,
+            "level": level_of(user) if user else None, "screenshot": bool(cfg.get(db, "osai.send_screenshot"))}
+
+
+def _system(db, user, st: Standins, profile) -> str:
+    facts = [st.mask_text(f.fact) for f in db.scalars(select(OsaiFact).where(
+        OsaiFact.is_active.is_(True), OsaiFact.agent == profile.key).order_by(OsaiFact.id))]
+    depots = "all depots" if user.all_cfas else ", ".join(f"{c.code} ({c.name})" for c in user.cfas) or "none"
+    parts = [profile.role, "RULES:\n- " + "\n- ".join(profile.rules),
+             f"NOW: {local_now():%A %d %B %Y, %H:%M} (India time). Today = {local_today().isoformat()}. "
+             f"Dates you pass to tools are YYYY-MM-DD.",
+             f"THE PERSON: level {level_of(user)}, CTDMS role {user.role.name}, depots: {depots}.",
+             "FACTS CONFIRMED BY THE TEAM:\n- " + ("\n- ".join(facts) if facts else "(none yet)"),
+             "CTDMS HANDBOOK (screens, steps, rules):\n" + handbook()]
+    return "\n\n".join(parts)
+
+
+def _conversation(db, user, conv_id, profile) -> OsaiConversation:
+    conv = db.get(OsaiConversation, conv_id) if conv_id else None
+    if conv is None or conv.user_id != user.id or conv.agent != profile.key:
+        conv = OsaiConversation(user_id=user.id, agent=profile.key, standins={}, history=[])
+        db.add(conv)
+        db.flush()
+    return conv
+
+
+def _flat(chunks: list) -> list:
+    return [c for ch in chunks for c in ch]
+
+
+def _strip_images(turns: list) -> list:
+    out = []
+    for t in turns:
+        parts = [p for p in t.get("parts", []) if "inlineData" not in p]
+        out.append({**t, "parts": parts or [{"text": "(screen picture)"}]})
+    return out
+
+
+def ask(db, user, question: str, screen: dict | None = None, *, picture: str | None = None, picture_text: str = "",
+        conversation_id: int | None = None, agent: str = "osai_helper") -> dict:
+    """Answer one question. Never raises for AI trouble: the reply says what happened and it is logged."""
+    profile = PROFILES[agent]
+    question = (question or "").strip()[:2000]
+    screen = screen or {}
+    path = str(screen.get("path") or "")[:200]
+    st0 = status(db, user)
+    if not st0["allowed"]:
+        return {"ok": False, "status": "REFUSED", "answer": "OSAI Helper is not switched on for your login."}
+    conv = _conversation(db, user, conversation_id, profile)
+    flags = ["angry"] if is_angry(question) else []
+    q = record(db, user, "QUESTION", agent=agent, conversation_id=conv.id, screen=path, text=question,
+               flags=flags or None, data={"screen_title": screen.get("title"), "has_picture": bool(picture)})
+    if not st0["enabled"]:
+        record(db, user, "ERROR", agent=agent, conversation_id=conv.id, ref_id=q.id, status="OFF", text=st0["reason"])
+        return {"ok": False, "status": "OFF", "answer": f"OSAI Helper is off: {st0['reason'] or 'switched off'}.",
+                "conversation_id": conv.id, "action_id": q.id}
+    limit = int(cfg.get(db, "osai.daily_limit_per_user") or 0)
+    if limit and questions_today(db, user) > limit:
+        record(db, user, "ERROR", agent=agent, conversation_id=conv.id, ref_id=q.id, status="BUSY",
+               text="daily question limit")
+        return {"ok": False, "status": "BUSY", "answer": "Aaj ke sawaal poore ho gaye (daily limit). Kal phir poochiye.",
+                "conversation_id": conv.id, "action_id": q.id}
+
+    provider, model = provider_for(db)
+    st = Standins(conv.standins).load_names(db, user)
+    masked_q = st.mask_text(question)
+    masked_screen = st.mask_screen(screen)
+    pic_ok = bool(picture) and bool(cfg.get(db, "osai.send_screenshot"))
+    pic_leaks = st.leaks(picture_text) if pic_ok else []
+    if pic_leaks:
+        pic_ok = False                                   # a name or amount survived the greying: no picture this time
+        flags.append("picture_dropped")
+    parts = [{"text": "QUESTION: " + masked_q + "\nSCREEN: " + json.dumps(masked_screen, ensure_ascii=False)}]
+    if pic_ok:
+        mime, _, b64 = picture.partition(";base64,")
+        parts.append({"inlineData": {"mimeType": mime.replace("data:", "") or "image/jpeg", "data": b64}})
+    chunks = list(conv.history or [])[-KEEP_CHUNKS:]
+    turn = [{"role": "user", "parts": parts}]
+    system = _system(db, user, st, profile)
+    tools = tools_for(user, profile.tools)
+    by_name = {t.name: t for t in tools}
+    ctx = Context(db=db, user=user, today=local_today(), screen=screen)
+    sources, steps, pending_fact = [], [], None
+    tin = tout = 0
+    t0 = time.monotonic()
+    text, err = "", None
+    try:
+        for _round in range(MAX_ROUNDS):
+            reply = provider.generate(system, _flat(chunks) + turn, tools)
+            tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
+            if reply.content:
+                turn.append(reply.content)
+            if not reply.calls:
+                text = reply.text
+                break
+            results = []
+            for call in reply.calls:
+                tool = by_name.get(call["name"])
+                args = st.unmask_obj(call.get("args") or {})
+                if tool is None:
+                    res = {"error": f"no tool called {call['name']} for this person"}
+                    status_ = "REFUSED"
+                else:
+                    known = set((tool.params.get("properties") or {}).keys())
+                    args = {k: v for k, v in args.items() if k in known}
+                    try:
+                        with db.begin_nested():   # a failing tool rolls back only itself, never the log
+                            res = tool.fn(ctx, **args) or {}
+                        status_ = "OK"
+                    except Exception as e:  # a tool must never break the answer
+                        res, status_ = {"error": f"{type(e).__name__}: {str(e)[:200]}"}, "ERROR"
+                sources += res.pop("_sources", []) if isinstance(res, dict) else []
+                if isinstance(res, dict) and res.get("_steps"):
+                    steps = res["_steps"]
+                if isinstance(res, dict) and res.get("_fact"):
+                    pending_fact = res["_fact"]
+                record(db, user, "TOOL_CALL", agent=agent, conversation_id=conv.id, ref_id=q.id, tool=call["name"],
+                       trust=tool.trust if tool else None, status=status_, data={"input": args, "output": _short(res)})
+                results.append((call, st.mask_obj(res) if isinstance(res, dict) else {"result": str(res)}))
+            turn.append(tool_result_turn(results))
+        else:
+            text = text or "Is sawaal mein bahut kadam lag gaye. Thoda aasaan karke poochiye?"
+            flags.append("too_many_steps")
+    except ProviderError as e:
+        err = e
+    ms = int((time.monotonic() - t0) * 1000)
+    sent = json.dumps(_strip_images(turn), ensure_ascii=False)[:60000]
+    if err is not None:
+        msg = {"BUSY": "Google ka AI abhi busy hai (ya free limit poora) - 1 minute baad phir poochiye. CTDMS normal chal raha hai.",
+               "NETWORK": "AI se jud nahi pa raha (internet?). CTDMS normal chal raha hai - thodi der baad poochiye.",
+               "KEY": "AI ki chaabi (key) sahi nahi hai - Administrator se kahiye.",
+               "BAD": "AI ne yeh sawaal nahi liya - thoda alag shabdon mein poochiye."}.get(err.kind, err.message)
+        record(db, user, "ERROR", agent=agent, conversation_id=conv.id, ref_id=q.id, status=err.kind[:12],
+               text=err.message, sent=sent, model=model, duration_ms=ms, tokens_in=tin, tokens_out=tout)
+        conv.standins, conv.last_at = st.table, utcnow()
+        return {"ok": False, "status": err.kind, "answer": msg, "conversation_id": conv.id, "action_id": q.id}
+
+    answer, unknown = st.unmask(text)
+    if unknown:
+        flags.append("unknown_token")
+    if not answer.strip():
+        answer = "Pata nahi - is par mere paas jawab nahi hai."
+        flags.append("empty")
+    steps = [{k: (st.unmask(v)[0] if isinstance(v, str) else v) for k, v in s.items()} for s in steps]
+    fact = st.unmask(pending_fact)[0] if pending_fact else None
+    a = record(db, user, "ANSWER", agent=agent, conversation_id=conv.id, ref_id=q.id, screen=path, text=answer,
+               data={"sources": sources[:30], "steps": steps, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
+               tokens_in=tin, tokens_out=tout, cost_usd=model_cfg.cost_usd(model, tin, tout), duration_ms=ms,
+               flags=flags or None)
+    chunks.append(_strip_images(turn))
+    conv.history, conv.standins, conv.last_at = chunks[-KEEP_CHUNKS:], st.table, utcnow()
+    return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps,
+            "fact": fact, "conversation_id": conv.id, "action_id": a.id, "model": model, "ms": ms}
+
+
+def _short(res) -> dict:
+    """The tool output as plain JSON for the log (amounts and dates as text), cut when long."""
+    s = json.dumps(res, ensure_ascii=False, default=str)
+    return json.loads(s) if len(s) < 4000 else {"truncated": s[:4000]}
+
+
+def _dedupe(sources: list) -> list:
+    seen, out = set(), []
+    for s in sources:
+        k = s.get("url") or s.get("label")
+        if k not in seen:
+            seen.add(k)
+            out.append(s)
+    return out

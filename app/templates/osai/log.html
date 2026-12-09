@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div><h1>OSAI action log</h1>
+    <div class="sub">Every question, answer, tool used, fact and feedback - it cannot be changed or deleted. {% if level == 'OWNER' %}You see everybody's.{% elif level == 'MANAGER' %}You see your depots'.{% else %}You see your own.{% endif %}</div></div>
+  {% if can('ai.admin') %}<div class="actions"><a class="btn" href="/osai">OSAI settings</a></div>{% endif %}
+</div>
+<form class="card filters row" method="get" style="gap:8px;margin-bottom:12px">
+  <select name="kind" aria-label="Kind"><option value="">All kinds</option>{% for k in kinds %}<option {% if qp.get('kind') == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select>
+  <select name="flag" aria-label="Flag"><option value="">Any flag</option>{% for f in ['angry', 'unsolved', 'helped', 'picture_dropped', 'unknown_token', 'empty'] %}<option {% if qp.get('flag') == f %}selected{% endif %}>{{ f }}</option>{% endfor %}</select>
+  <input name="user" placeholder="login" value="{{ qp.get('user') or '' }}" style="width:9em">
+  <input name="q" placeholder="search text" value="{{ qp.get('q') or '' }}">
+  <select name="days" aria-label="Days">{% for d in [1, 7, 30, 90, 365] %}<option value="{{ d }}" {% if days == d %}selected{% endif %}>last {{ d }} day{{ 's' if d > 1 }}</option>{% endfor %}</select>
+  <button class="btn" type="submit">Show</button>
+</form>
+<div class="card flush"><div class="table-wrap"><table class="data">
+  <thead><tr><th>Time</th><th>Who</th><th>Kind</th><th>Screen / tool</th><th>Text</th><th>Model · tokens · ms</th><th>Flags</th></tr></thead><tbody>
+  {% for a in rows %}<tr>
+    <td class="nowrap"><a href="?conv={{ a.conversation_id }}&days={{ days }}" title="Whole conversation">{{ to_local(a.ts).strftime('%d-%m %H:%M:%S') }}</a></td>
+    <td>{{ a.username }}</td><td>{{ a.kind }}{% if a.status != 'OK' %} <span class="badge warn">{{ a.status }}</span>{% endif %}</td>
+    <td class="small">{{ a.tool or a.screen or '' }}</td>
+    <td class="small" style="max-width:520px">{{ (a.text or '')[:600] }}
+      {% if a.kind == 'TOOL_CALL' and a.data %}<details><summary>input / output</summary><pre class="small" style="white-space:pre-wrap">{{ a.data|tojson(indent=1) }}</pre></details>{% endif %}
+      {% if a.kind == 'ANSWER' and a.sent %}<details><summary>what was sent to the AI (masked)</summary><pre class="small" style="white-space:pre-wrap">{{ a.sent[:6000] }}</pre></details>{% endif %}</td>
+    <td class="small nowrap">{{ a.model or '' }}{% if a.tokens_in %} · {{ a.tokens_in }}/{{ a.tokens_out }}{% endif %}{% if a.duration_ms %} · {{ a.duration_ms }}{% endif %}</td>
+    <td class="small">{{ (a.flags or [])|join(', ') }}</td></tr>
+  {% else %}<tr><td colspan="7" class="empty">Nothing in this period.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

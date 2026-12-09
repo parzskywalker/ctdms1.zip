@@ -1,0 +1,251 @@
+/* v1.10 (AI agent) - OSAI Helper side panel.
+   Alt+A opens it. A question (typed or spoken) goes to /osai/ask with a SCREEN REPORT of the page (grey buttons and
+   their reason, messages, fields, buttons, tables - each element gets an id like e12) and, if ticked, a PICTURE of the
+   page with names, amounts, phone numbers and GSTIN greyed out. The answer comes back with its sources and numbered
+   steps that light up in yellow on the page (Next moves on; "Take me there" opens another screen first). */
+(function () {
+  const panel = document.getElementById('osai'), btn = document.getElementById('osai-btn');
+  if (!panel || !btn) return;
+  const $ = (s, el) => (el || document).querySelector(s), $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const csrf = panel.dataset.csrf;
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const store = {get(k) { try { return JSON.parse(sessionStorage.getItem('osai.' + k) || 'null'); } catch (e) { return null; } },
+                 set(k, v) { try { sessionStorage.setItem('osai.' + k, JSON.stringify(v)); } catch (e) {} }};
+  let conv = store.get('conv'), busy = false, steps = [], at = 0, terms = null, status = store.get('status');
+
+  // ---------------------------------------------------------------- keep the page's messages (a closed toast keeps its reason)
+  (function keepMessages() {
+    const now = $$('.toasts .alert, .alert-error, .alert-warn').filter((a) => a.getClientRects().length && !a.closest('[hidden]')).map((a) => (a.firstChild && a.firstChild.textContent || a.textContent || '').trim()).filter(Boolean);
+    if (!now.length) return;
+    const old = store.get('msgs') || [];
+    now.forEach((m) => old.push({m: m.slice(0, 300), path: location.pathname, at: new Date().toTimeString().slice(0, 5)}));
+    store.set('msgs', old.slice(-8));
+  })();
+
+  // ---------------------------------------------------------------- show the button only when the helper is on
+  function reveal(s) { status = s; btn.hidden = !(s && s.enabled); if (s) store.set('status', {...s, t: Date.now()}); }
+  if (status && Date.now() - (status.t || 0) < 300000) reveal(status);
+  else fetch('/osai/status', {headers: {'Accept': 'application/json'}}).then((r) => r.ok ? r.json() : null).then(reveal).catch(() => {});
+
+  function open(on) {
+    panel.hidden = !on; document.body.classList.toggle('osai-open', on);
+    if (on) { setTimeout(() => $('#osai-q').focus(), 0); if (!$('#osai-shot').dataset.set && status) { $('#osai-shot').checked = !!status.screenshot; $('#osai-shot').dataset.set = '1'; } }
+    else { btn.focus(); }
+  }
+  btn.addEventListener('click', () => open(panel.hidden));
+  $('#osai-close').addEventListener('click', () => open(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key || '').toLowerCase() === 'a' && !btn.hidden) { e.preventDefault(); open(panel.hidden); }
+  });
+  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearMarks(); open(false); } });
+
+  // ---------------------------------------------------------------- the screen report
+  let seq = 0;
+  const main = () => $('main.content') || document.body;
+  const idOf = (el) => el.dataset.osai || (el.dataset.osai = 'e' + (++seq));
+  const shown = (el) => !!(el.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden]');
+  const txt = (el) => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
+  function labelOf(el) {
+    if (el.id) { const l = $(`label[for="${CSS.escape(el.id)}"]`); if (l) return txt(l); }
+    const wrap = el.closest('label'); if (wrap) return txt(wrap).slice(0, 80);
+    return el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '';
+  }
+  function valueOf(el) {
+    if (el.tagName === 'SELECT') return el.selectedOptions[0] ? txt(el.selectedOptions[0]) : '';
+    if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? 'ticked' : 'not ticked';
+    return (el.value || '').slice(0, 120);
+  }
+  function whyOf(b) {
+    const sel = b.dataset.why; let w = sel ? $(sel) : null;
+    if (!w) { const box = b.closest('form, .card, div'); w = box && box.querySelector('.why, [id$="-why"], .field-hint.pos'); }
+    return w ? txt(w).slice(0, 300) : '';
+  }
+  function screenReport() {
+    const m = main();
+    const buttons = $$('button, input[type=submit], a.btn', m).filter(shown);
+    const report = {
+      path: location.pathname, title: (document.title || '').split('·')[0].trim(), heading: txt($('h1', m)),
+      messages: $$('.alert, .msg, [role=alert], .why, .field-hint.pos', m).filter(shown).map(txt).filter(Boolean).slice(0, 12),
+      earlier_messages: (store.get('msgs') || []).slice(-5),
+      grey_buttons: buttons.filter((b) => b.disabled || b.getAttribute('aria-disabled') === 'true').map((b) => ({id: idOf(b), text: txt(b) || b.value, why: whyOf(b)})).slice(0, 10),
+      buttons: buttons.filter((b) => !b.disabled).map((b) => ({id: idOf(b), text: (txt(b) || b.value || b.title || '').slice(0, 60)})).filter((b) => b.text).slice(0, 40),
+      fields: $$('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea', m).filter(shown).filter((f) => !f.closest('#osai'))
+        .map((f) => ({id: idOf(f), label: labelOf(f).slice(0, 80), value: valueOf(f), empty: !valueOf(f), required: f.required || undefined,
+                      wrong: (f.matches(':invalid') && !!f.value) || undefined, disabled: f.disabled || undefined})).slice(0, 50),
+      tables: $$('table', m).filter(shown).slice(0, 3).map((t) => ({
+        headers: $$('thead th', t).map(txt).slice(0, 14),
+        rows: $$('tbody tr', t).filter(shown).slice(0, 14).map((r) => $$('td', r).map((c) => txt(c).slice(0, 60)).slice(0, 14)),
+        more_rows: Math.max(0, $$('tbody tr', t).filter(shown).length - 14)})),
+      focused: document.activeElement && document.activeElement !== document.body ? labelOf(document.activeElement) : '',
+      width: window.innerWidth,
+    };
+    return report;
+  }
+
+  // ---------------------------------------------------------------- the picture (names / amounts greyed out)
+  const AMOUNT = /(?:₹|\bRs\.?|\bINR)\s?-?\d[\d,]*(?:\.\d+)?/gi, PHONE = /(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)/g,
+        GSTIN = /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g;
+  let nameRe = null;
+  async function loadTerms() {
+    if (terms) return;
+    try { terms = await (await fetch('/osai/mask-terms')).json(); } catch (e) { terms = []; }
+    const parts = (terms || []).filter((t) => t && t.length >= 3).sort((a, b) => b.length - a.length)
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[^A-Za-z0-9]+'));
+    nameRe = parts.length ? new RegExp('(?<![A-Za-z0-9])(' + parts.join('|') + ')(?![A-Za-z0-9])', 'gi') : null;
+  }
+  const blank = (s) => s.replace(/\S/g, '█');
+  function maskText(s) {
+    s = s.replace(GSTIN, blank).replace(AMOUNT, blank).replace(PHONE, blank);
+    return nameRe ? s.replace(nameRe, blank) : s;
+  }
+  async function picture() {
+    await loadTerms();
+    const m = main(), r = m.getBoundingClientRect();
+    const w = Math.ceil(m.scrollWidth || r.width), h = Math.min(Math.ceil(m.scrollHeight || r.height), 2600);
+    const clone = m.cloneNode(true);
+    const src = $$('input, select, textarea', m), dst = $$('input, select, textarea', clone);
+    dst.forEach((el, i) => {                     // carry what is typed / chosen into the copy (masked)
+      const o = src[i]; if (!o) return;
+      if (el.tagName === 'SELECT') { el.replaceWith(Object.assign(document.createElement('span'), {textContent: maskText(valueOf(o)), className: 'box'})); }
+      else if (el.type === 'checkbox' || el.type === 'radio') { if (o.checked) el.setAttribute('checked', ''); }
+      else el.setAttribute('value', maskText(o.value || ''));
+    });
+    $$('script, #osai, img, video, canvas, svg', clone).forEach((x) => x.remove());
+    const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT), bits = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) { n.nodeValue = maskText(n.nodeValue); bits.push(n.nodeValue); }
+    // what the server checks: each piece of text on its own (cells glued together could look like a phone number)
+    const text = bits.join(' | ').replace(/\s+/g, ' ').slice(0, 20000);
+    let css = '';
+    try { css = await (await fetch($('link[rel=stylesheet]').href)).text(); } catch (e) {}
+    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+    clone.style.width = w + 'px'; clone.style.background = getComputedStyle(document.body).backgroundColor || '#fff';
+    const xhtml = new XMLSerializer().serializeToString(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml"><style>${css.replace(/<\/style/gi, '')}</style>${xhtml}</div></foreignObject></svg>`;
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    await img.decode();
+    const scale = Math.min(1, 1000 / w), c = document.createElement('canvas');
+    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(scale, scale); g.drawImage(img, 0, 0);
+    return {data: c.toDataURL('image/jpeg', 0.6), text};
+  }
+
+  window.OSAI = {picture, screenReport};   // to check by hand what the AI would receive (masked picture + report)
+
+  // ---------------------------------------------------------------- talk
+  const msgs = $('#osai-msgs');
+  function say(html, cls) { const d = document.createElement('div'); d.className = 'osai-m ' + cls; d.innerHTML = html; msgs.appendChild(d); msgs.scrollTop = msgs.scrollHeight; return d; }
+  function speakable(t) { return 'speechSynthesis' in window && t; }
+  function speak(t) {
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); const v = speechSynthesis.getVoices().find((x) => /hi[-_]IN/i.test(x.lang)); if (v) u.voice = v; u.lang = v ? v.lang : 'hi-IN'; speechSynthesis.speak(u); } catch (e) {}
+  }
+
+  async function ask(q) {
+    if (busy || !q.trim()) return;
+    busy = true; $('#osai-send').disabled = true;
+    say(esc(q), 'osai-me');
+    const wait = say('<span class="osai-wait">Dekh raha hoon…</span>', 'osai-bot');
+    const f = new FormData();
+    f.append('csrf_token', csrf); f.append('question', q);
+    if (conv) f.append('conversation_id', conv);
+    f.append('screen', JSON.stringify(screenReport()));
+    if ($('#osai-shot').checked) { try { const p = await picture(); f.append('picture', p.data); f.append('picture_text', p.text); } catch (e) {} }
+    let r;
+    try { r = await (await fetch('/osai/ask', {method: 'POST', body: f, headers: {'X-CSRF-Token': csrf}})).json(); }
+    catch (e) { r = {ok: false, answer: 'CTDMS se jawab nahi aaya (internet?). Thodi der baad poochiye.'}; }
+    busy = false; $('#osai-send').disabled = false;
+    if (r.conversation_id) { conv = r.conversation_id; store.set('conv', conv); }
+    let html = esc(r.answer || '').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|\n)\s*[*-]\s+/g, '$1• ').replace(/\n/g, '<br>');
+    if (r.sources && r.sources.length) html += '<div class="osai-src">Dekha: ' + r.sources.map((s) => `<a href="${esc(s.url)}">${esc(s.label)}</a>`).join(' · ') + '</div>';
+    if (r.fact) html += `<div class="osai-fact">Yaad rakhun? “${esc(r.fact)}” <button type="button" class="btn btn-sm" data-fact="1">Haan</button> <button type="button" class="btn btn-sm btn-ghost" data-fact="0">Nahi</button></div>`;
+    if (r.action_id && r.ok) html += `<div class="osai-fb">Madad mili? <button type="button" class="btn btn-sm btn-ghost" data-fb="1">👍</button><button type="button" class="btn btn-sm btn-ghost" data-fb="0">👎</button>${speakable(r.answer) ? '<button type="button" class="btn btn-sm btn-ghost" data-say="1" title="Read aloud">🔊</button>' : ''}</div>`;
+    wait.innerHTML = html; wait.classList.toggle('osai-err', !r.ok);
+    wait.querySelectorAll('[data-fb]').forEach((b) => b.addEventListener('click', () => feedback(r.action_id, b.dataset.fb === '1', wait)));
+    wait.querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => speak(r.answer)));
+    wait.querySelectorAll('[data-fact]').forEach((b) => b.addEventListener('click', () => fact(r.action_id, r.fact, b.dataset.fact === '1', wait)));
+    msgs.scrollTop = msgs.scrollHeight;
+    if (r.steps && r.steps.length) startSteps(r.steps);
+  }
+  function post(url, data) {
+    const f = new FormData(); f.append('csrf_token', csrf); Object.entries(data).forEach(([k, v]) => f.append(k, v));
+    return fetch(url, {method: 'POST', body: f, headers: {'X-CSRF-Token': csrf}});
+  }
+  function feedback(id, ok, box) { post('/osai/feedback', {action_id: id, helped: ok ? '1' : '0'}); const fb = box.querySelector('.osai-fb'); if (fb) fb.textContent = ok ? 'Shukriya!' : 'Theek hai - yeh sudhaar ke liye note ho gaya.'; }
+  function fact(id, text, yes, box) { post('/osai/fact', {action_id: id, fact: text, confirm: yes ? '1' : '0'}); const f = box.querySelector('.osai-fact'); if (f) f.textContent = yes ? 'Yaad rakh liya.' : 'Theek hai, nahi rakha.'; }
+
+  $('#osai-form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#osai-q').value; $('#osai-q').value = ''; ask(q); });
+  $('#osai-q').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); $('#osai-form').requestSubmit(); }
+  });
+
+  // ---------------------------------------------------------------- voice (Chrome)
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, mic = $('#osai-mic');
+  if (!SR) mic.hidden = true;
+  else {
+    let rec = null;
+    mic.addEventListener('click', () => {
+      if (rec) { rec.stop(); return; }
+      rec = new SR(); rec.lang = 'hi-IN'; rec.interimResults = true; rec.continuous = false;
+      const base = $('#osai-q').value ? $('#osai-q').value + ' ' : '';
+      mic.classList.add('on'); mic.textContent = '⏺';
+      rec.onresult = (ev) => { $('#osai-q').value = base + Array.from(ev.results).map((x) => x[0].transcript).join(' '); };
+      rec.onerror = (ev) => { if (ev.error === 'not-allowed') say('Mic ki permission nahi hai - Chrome mein mic allow kijiye, ya type kijiye.', 'osai-bot osai-err'); };
+      rec.onend = () => { rec = null; mic.classList.remove('on'); mic.textContent = '🎤'; $('#osai-q').focus(); };
+      rec.start();
+    });
+  }
+
+  // ---------------------------------------------------------------- yellow steps on the page
+  function visibleControl(c) {           // a select drawn as a search box (.combo) is lit up where the person types
+    if (!c) return null;
+    const combo = c.closest('.combo');
+    if (combo) { const i = $('.combo-input', combo); return i && shown(i) ? i : combo; }
+    return shown(c) ? c : null;
+  }
+  const clean = (s) => (s || '').toLowerCase().replace(/\(optional\)|\*/g, '').replace(/\s+/g, ' ').trim();
+  function find(step) {
+    const byId = step.target ? $(`[data-osai="${CSS.escape(step.target)}"]`) : null;
+    const hit = visibleControl(byId);
+    if (hit) return hit;
+    const t = clean(step.target_text);
+    if (!t) return null;
+    const m = main();
+    const labels = $$('label', m).filter(shown).filter((l) => !l.closest('#osai'));
+    const ctl = (l) => visibleControl(l.htmlFor ? document.getElementById(l.htmlFor) : $('input, select, textarea', l));
+    for (const test of [(s) => s === t, (s) => s.startsWith(t), (s) => s.includes(t)]) {   // exact label first
+      for (const l of labels) { if (test(clean(txt(l)))) { const c = ctl(l); if (c) return c; } }
+      const b = $$('button, a, input[type=submit], [placeholder], th, h2, h3', m).filter(shown)
+        .find((x) => test(clean(txt(x) || x.value || x.getAttribute('placeholder'))));
+      if (b) return b;
+    }
+    return null;
+  }
+  function clearMarks() {
+    $$('.osai-hl').forEach((x) => x.classList.remove('osai-hl'));
+    $$('.osai-badge, .osai-tip').forEach((x) => x.remove());
+  }
+  function mark(i) {
+    clearMarks();
+    const s = steps[i]; if (!s) { $('#osai-steps').hidden = true; store.set('steps', null); return; }
+    $('#osai-steps').hidden = false;
+    $('#osai-step-txt').textContent = `Step ${i + 1}/${steps.length}: ${s.text}`;
+    $('#osai-next').textContent = i + 1 < steps.length ? 'Next ▸' : 'Done ✓';
+    const other = s.url && s.url.split('?')[0] !== location.pathname;
+    $('#osai-go').hidden = !other;
+    if (other) return;
+    const el = find(s);
+    if (!el) { $('#osai-step-txt').textContent += ' (is screen par nahi dikha)'; return; }
+    el.classList.add('osai-hl');
+    const host = el.parentElement || el;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    host.insertAdjacentHTML('beforeend', `<span class="osai-badge">${i + 1}</span><span class="osai-tip">${esc(s.text)}</span>`);
+    el.scrollIntoView({block: 'center', behavior: 'smooth'});
+    if (el.matches('input, select, textarea, button, a')) setTimeout(() => { try { el.focus({preventScroll: true}); } catch (e) {} }, 350);
+  }
+  function startSteps(list) { steps = list; at = 0; store.set('steps', {list, at, path: location.pathname}); mark(0); }
+  $('#osai-next').addEventListener('click', () => { at += 1; store.set('steps', at < steps.length ? {list: steps, at} : null); mark(at); });
+  $('#osai-clear').addEventListener('click', () => { steps = []; clearMarks(); $('#osai-steps').hidden = true; store.set('steps', null); });
+  $('#osai-go').addEventListener('click', () => { const s = steps[at]; store.set('steps', {list: steps, at, go: true}); location.href = s.url; });
+  const pending = store.get('steps');
+  if (pending && pending.list) { steps = pending.list; at = pending.at || 0; setTimeout(() => { if (pending.go) open(true); mark(at); }, 300); }
+})();

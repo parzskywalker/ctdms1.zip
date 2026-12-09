@@ -151,6 +151,17 @@ def _builder(request: Request, db: Session, user: User, *, ids: list[int] | None
         "can_group_cross": user.can("dispatch.group_cross_company")}, status_code=status_code)
 
 
+def _record_refusal(db: Session, user: User, action: str, record_type: str, record_id, ref: str, problems: list[str]) -> None:
+    """v1.10: what CTDMS refused is kept in History too, so it can be traced later (OSAI Helper reads it)."""
+    from app.services import audit
+    try:
+        audit.log(db, user, action, "DISPATCH", record_type=record_type, record_id=record_id, ref=str(ref)[:120],
+                  reason="; ".join(problems)[:1000])
+        db.commit()
+    except Exception:  # never let the record of a refusal hide the refusal itself
+        db.rollback()
+
+
 def _with_club_mates(db: Session, ids: list[int]) -> list[int]:
     """v1.9: invoices clubbed into shared cartons move together - picking one brings the others."""
     invs = [i for i in (db.get(Invoice, x) for x in ids) if i is not None]
@@ -256,6 +267,8 @@ def create(request: Request, form=Depends(get_form), db: Session = Depends(get_d
     except BusinessError as e:
         db.rollback()
         problems = [p.strip() for p in e.message.replace("Cannot generate gatepass: ", "").split(";") if p.strip()]
+        _record_refusal(db, user, "GATEPASS_REFUSED", "DispatchSlip", None,
+                        form.get("loads") or f"{len(ids)} invoice(s)", problems)
         return _builder(request, db, user, ids=ids, form=form, problems=problems, status_code=200)
     for w in getattr(slip, "lr_warnings", []) or []:
         flash(request, w, "warn")

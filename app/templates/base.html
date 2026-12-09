@@ -105,6 +105,7 @@
 <script src="/static/js/app.js?v={{ app_version }}"></script>
 {% block scripts %}{% endblock %}
 <script src="/static/js/keys.js?v={{ app_version }}"></script>
+{% if user and can('ai.use') and not training %}{% include "osai/_panel.html" %}{% endif %}
 {% if training and user %}<aside id="trn-panel" class="trn-panel no-print" aria-label="Guided Training" data-csrf="{{ csrf }}" hidden></aside>
 <script src="/static/js/training.js?v={{ app_version }}"></script>{% endif %}
 </body>

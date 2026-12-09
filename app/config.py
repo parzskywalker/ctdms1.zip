@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     # E-invoice QR signature check: the GST IRP's public key (PEM file, from the e-invoice portal)
     irp_public_key_file: Path | None = None
 
+    # v1.10 (AI agent): OSAI Helper. The key stays in .env only - never in the settings page, the code or a log.
+    # Gemini free key (aistudio.google.com > Get API key). Empty = the helper stays off.
+    gemini_api_key: str | None = None
+    osai_provider: str | None = None  # override for tests / demos: "fake" = the scripted practice AI, no internet
+
     # E-mailed reports (report subscriptions)
     smtp_host: str | None = None
     smtp_port: int = 587

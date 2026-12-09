@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div><h1>OSAI agents</h1>
+    <div class="sub">v1.10 (AI agent). OSAI Helper answers questions on every screen (Alt+A), explains what is wrong and lights up the next step in yellow. Who may use it: the permission <b>ai.use</b> (Depot Manager, Management, Administrator by default).</div></div>
+  <div class="actions"><a class="btn" href="/osai/log">Action log</a></div>
+</div>
+
+<div class="grid g-2" style="gap:16px">
+<div class="card">
+  <h3 style="margin-top:0">Status</h3>
+  <dl class="dl tight">
+    <dt>Helper</dt><dd>{% if st.enabled %}<span class="badge ok">ON</span>{% else %}<span class="badge">OFF</span> {{ st.reason or '' }}{% endif %}</dd>
+    <dt>AI key</dt><dd>{% if key_set %}set in .env (CTDMS_GEMINI_API_KEY) - not shown{% else %}<b>not set</b> - add CTDMS_GEMINI_API_KEY to .env and restart{% endif %}</dd>
+    <dt>Model</dt><dd>{{ model }}</dd>
+  </dl>
+  <form method="post" action="/osai/settings" class="stack" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}> Switch OSAI Helper on</label>
+    <label class="check"><input type="checkbox" name="screenshot" value="1" {% if shot %}checked{% endif %}> Send a picture of the screen (names, amounts, phones greyed out)</label>
+    <label for="osai-model">AI model</label>
+    <input id="osai-model" name="model" value="{{ model }}" list="osai-models">
+    <datalist id="osai-models">{% for k, m in models.items() %}<option value="{{ k }}">{{ m.label }}</option>{% endfor %}{% for m in found_models or [] %}<option value="{{ m }}">{% endfor %}</datalist>
+    <label for="osai-limit">Questions per person per day</label>
+    <input id="osai-limit" name="limit" type="number" min="0" value="{{ limit }}">
+    <div class="row" style="gap:8px;margin-top:8px"><button class="btn btn-primary" type="submit">Save</button></div>
+  </form>
+  <div class="row" style="gap:8px;margin-top:8px">
+    <form method="post" action="/osai/test"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" type="submit">Test the AI</button></form>
+    <form method="post" action="/osai/models"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" type="submit">List models the key offers</button></form>
+  </div>
+  {% if found_models %}<div class="small muted" style="margin-top:8px">Models offered: {{ found_models|join(', ') }}</div>{% endif %}
+  <p class="small muted" style="margin-top:12px">Privacy: customer / transporter / principal names, amounts, phone numbers and GSTIN go to the AI only as stand-ins (CUSTOMER_3, AMOUNT_7…); CTDMS puts the real values back. On the free Gemini key Google may use what is sent to improve its products - that is why. The action log shows exactly what was sent.</p>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">AI cost (last 30 days)</h3>
+  <p class="small muted">On the free key the bill is ₹0. Prices per model are in app/osai/models.py; "–" = not filled in.</p>
+  <dl class="dl tight"><dt>Questions</dt><dd>{{ cost.total.questions }}</dd><dt>Tokens in / out</dt><dd>{{ cost.total.tokens_in }} / {{ cost.total.tokens_out }}</dd>
+    <dt>Would cost (paid key)</dt><dd>{% if cost.total.cost_usd %}US$ {{ '%.4f'|format(cost.total.cost_usd) }}{% else %}–{% endif %}</dd></dl>
+  <div class="table-wrap"><table class="data"><thead><tr><th>Day</th><th class="num">Questions</th><th class="num">Tokens in</th><th class="num">Tokens out</th></tr></thead><tbody>
+  {% for d, r in cost.by_day.items() %}<tr><td>{{ d }}</td><td class="num">{{ r.questions }}</td><td class="num">{{ r.tokens_in }}</td><td class="num">{{ r.tokens_out }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No questions yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="table-wrap"><table class="data"><thead><tr><th>Person</th><th class="num">Questions</th><th class="num">Tokens</th></tr></thead><tbody>
+  {% for u, r in cost.by_user.items() %}<tr><td>{{ u }}</td><td class="num">{{ r.questions }}</td><td class="num">{{ r.tokens_in + r.tokens_out }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="table-wrap"><table class="data"><thead><tr><th>Tool</th><th class="num">Used</th><th class="num">Errors</th></tr></thead><tbody>
+  {% for t, r in cost.by_tool.items() %}<tr><td>{{ t }}</td><td class="num">{{ r.calls }}</td><td class="num">{{ r.errors }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+</div>
+
+<div class="card" style="margin-top:16px" id="memory">
+  <h3 style="margin-top:0">Shared memory (facts the team confirmed)</h3>
+  <p class="small muted">The helper suggests a fact; it is saved only when the person taps "Haan". You can change or switch off any fact here.</p>
+  <div class="table-wrap"><table class="data"><thead><tr><th>Fact</th><th>Added</th><th>By</th><th></th></tr></thead><tbody>
+  {% for f in facts %}<tr{% if not f.is_active %} class="muted"{% endif %}>
+    <td><form method="post" action="/osai/facts" class="row" style="gap:6px"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="fact_id" value="{{ f.id }}"><input name="text" value="{{ f.fact }}" style="min-width:320px"><input type="hidden" name="active" value="{{ '1' if f.is_active else '0' }}"><button class="btn btn-sm" type="submit">Save</button></form></td>
+    <td class="nowrap">{{ f.created_at|dt }}</td><td>{{ f.created_by.full_name if f.created_by else '' }}</td>
+    <td><form method="post" action="/osai/facts"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="fact_id" value="{{ f.id }}"><input type="hidden" name="active" value="{{ '0' if f.is_active else '1' }}"><button class="btn btn-sm" type="submit">{{ 'Switch off' if f.is_active else 'Switch on' }}</button></form></td></tr>
+  {% else %}<tr><td colspan="4" class="empty">No facts yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <form method="post" action="/osai/facts" class="row" style="gap:8px;margin-top:8px"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input name="text" placeholder="Add a fact, e.g. 'Hiramani wale = Hiramani Medical Agencies'" style="flex:1"><button class="btn" type="submit">Add</button></form>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h3 style="margin-top:0">Agents and their tools</h3>
+  {% for p in profiles.values() %}
+  <p><b>{{ p.name }}</b> - {{ p.role }}</p>
+  <div class="table-wrap"><table class="data"><thead><tr><th>Tool</th><th>Who (lowest level)</th><th>Trust</th><th>What it does</th></tr></thead><tbody>
+  {% for n in p.tools %}{% set t = registry.get(n) %}{% if t %}<tr><td class="mono">{{ t.name }}</td><td>{{ t.min_level|title }}</td><td>{{ t.trust }}</td><td class="small">{{ t.description }}</td></tr>{% endif %}{% endfor %}
+  </tbody></table></div>
+  {% endfor %}
+  <p class="small muted">Trust: <b>auto</b> = it does it and reports (reading only) · <b>approve</b> = it prepares, a person approves · <b>suggest</b> = it only drafts. Nothing that changes data is ever auto.</p>
+</div>
+{% endblock %}

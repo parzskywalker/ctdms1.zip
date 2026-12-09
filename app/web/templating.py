@@ -193,8 +193,10 @@ NAV = [
         ("Pawati Numbering", "/admin/pawati", "admin.settings", "cog"),
         ("Audit Log", "/reports/audit", "audit.view", "history"),
         ("Integration Settings", "/admin/integrations", "admin.integrations", "plug"),
+        ("OSAI agents (AI)", "/osai", "ai.admin", "cog"),
     ]),
-    ("Help", [("Guided Training / Practice", "/training", "any", "help")]),
+    ("Help", [("Guided Training / Practice", "/training", "any", "help"),
+              ("OSAI action log", "/osai/log", "ai.use", "history")]),  # v1.10: what was asked and answered
 ]
 
 # Group names that read better for a role without the full set (same screens, honest label)

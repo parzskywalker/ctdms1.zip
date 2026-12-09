@@ -1,6 +1,7 @@
 """CTDMS - Central Transportation Expense & Dispatch Management System."""
 
-__version__ = "1.9.10"
+__version__ = "1.10.0"
+RELEASE_NAME = "AI agent"  # v1.10 (AI agent): OSAI Helper
 
 
 def _register_safe_int_convertor() -> None:
