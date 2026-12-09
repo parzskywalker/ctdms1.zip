@@ -219,3 +219,11 @@ def test_bank_fixes_loop_summary_clean_answer_and_gone_out_by_dispatch_day(web, 
     res = find_invoices(Context(db=db, user=user, today=local_today(), screen={}), state="gone_out",
                         date_from="2000-01-01", date_to="2000-01-02")
     assert res["basis"] == "dispatch date"
+
+
+def test_a_box_named_in_the_answer_lights_up_even_if_the_ai_forgot(web, db, osai_on):
+    screen = {"path": "/gatepass/1", "fields": [{"id": "e13", "label": "LR no"}],
+              "buttons": [{"id": "e6", "text": "Save LR numbers F6"}]}
+    agent._test_provider = FakeProvider(script=[{"text": "**LR no** mein likho, phir **Save LR numbers** dabao. **Reports** bhi dekho."}])
+    r = _ask(web("cfa.raipur"), "LR number kaha dale", screen)
+    assert [s["target"] for s in r["steps"]] == ["e13", "e6"]          # only boxes really on this screen, in order

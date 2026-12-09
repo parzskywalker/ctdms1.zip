@@ -207,6 +207,10 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
         answer = "Pata nahi - is par mere paas jawab nahi hai."
         flags.append("empty")
     steps = [{k: (st.unmask(v)[0] if isinstance(v, str) else v) for k, v in s.items()} for s in steps]
+    if not steps:
+        steps = _auto_steps(answer, screen)
+        if steps:
+            flags.append("auto_steps")
     fact = st.unmask(pending_fact)[0] if pending_fact else None
     a = record(db, user, "ANSWER", agent=agent, conversation_id=conv.id, ref_id=q.id, screen=path, text=answer,
                data={"sources": sources[:30], "steps": steps, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
@@ -225,6 +229,28 @@ ELEMENT_ID = re.compile(r"\s*\(?`?\be\d{1,3}\b`?\)?(?=[\s.,:;)]|$)")   # screen 
 def _clean(text: str) -> str:
     """Drop what the model must not show the person: tool calls written as text and screen element ids."""
     return ELEMENT_ID.sub("", CALL_TEXT.sub("", text or "")).strip()
+
+
+NAMED = re.compile(r'\*\*([^*\n]{2,60})\*\*|"([^"\n]{2,60})"')   # **Box** or "Box" in the answer
+KEY_HINT = re.compile(r"\s*\bF\d{1,2}\b\s*$")                     # "Save LR numbers F6" -> "Save LR numbers"
+
+
+def _auto_steps(answer: str, screen: dict) -> list[dict]:
+    """The answer names a box or button that is on the screen but the AI did not light it up: light it up anyway
+    (only exact labels from the screen report, at most 3, in the order the answer names them)."""
+    labels = []
+    for sect, key in (("grey_buttons", "text"), ("buttons", "text"), ("fields", "label")):
+        for x in screen.get(sect) or []:
+            if isinstance(x, dict) and x.get("id") and x.get(key):
+                labels.append((KEY_HINT.sub("", str(x[key])).strip().lower(), str(x["id"]), str(x[key])))
+    out, seen = [], set()
+    for m in NAMED.finditer(answer or ""):
+        name = KEY_HINT.sub("", (m.group(1) or m.group(2)).strip()).strip().lower()
+        hit = next((l for l in labels if l[0] and l[0] == name), None)
+        if hit and hit[1] not in seen:
+            seen.add(hit[1])
+            out.append({"text": hit[2], "target": hit[1], "target_text": hit[2]})
+    return out[:3]
 
 
 def _short(res) -> dict:

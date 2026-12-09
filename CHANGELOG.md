@@ -1,7 +1,8 @@
 # Changelog
 
 ## 1.10.0 - OSAI Helper fixes from the real-life question bank (10 Dec)
-- The 50-question bank (Hindi, Hinglish, angry, nonsense, refusals) was asked to the real Gemini on the practice copy: 42 good, 8 partly right, nothing leaked to Google (pilot_docs\OSAI_BANK_RESULTS.html).
+- The 50-question bank (Hindi, Hinglish, angry, nonsense, refusals) was asked to the real Gemini on the practice copy: after the fixes all 50 good, nothing leaked to Google (pilot_docs\OSAI_BANK_RESULTS.html).
+- A box or button the answer names (in bold or quotes) is lit up in yellow even if the AI forgot to; vague "something went wrong yesterday" looks the day up and asks which record; delete / change / password questions get a plain "I can't" plus where and who; invoices are cancelled, never deleted; gibberish gets "Samajh nahi aaya" with choices.
 - Fixed: "00150 kisne void kiya" finds the gate pass (a short number is tried as a gate pass) and gives the reason typed; "kal kitna maal gaya" counts by the day it went, not the bill date; "where do I type the vehicle number" lights up Vehicle no; two vehicles = two gate passes; "Samarth ko bolo" - the helper looks into it itself; rankings list the top 5; "last year's data" says CTDMS starts on its first date; the letter-O vehicle number is corrected, not ticked as right.
 - Answers never show screen ids (e39) or a tool call written as text; when the AI keeps looking it now answers from what it found instead of "too many steps".
 

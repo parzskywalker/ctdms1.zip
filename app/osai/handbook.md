@@ -41,6 +41,7 @@ Right side "Who carries the goods": **Transporter / garage (LR)** (local auto ta
 - An invoice came late, same customer, gate pass not gone out: on the gate pass › **Add a late invoice**; reprint labels, gate pass and Pawati.
 - Wrong garage after the gate pass: on the gate pass › change garage (the Pawati is made again).
 - Label torn: Labels to Print › Reprint with a reason.
+- Invoices are NEVER deleted. A wrong / ERP-cancelled invoice not yet dispatched: open the invoice › **More actions (void / cancel)** › **Cancel dispatch** with a reason (Depot Manager, Checker, Administrator). It stays in CTDMS marked Cancelled.
 - Carton count differs from the invoice: the Depot Manager confirms it on the spot (exception, signed on the gate pass).
 - Guard: "this Pawati is not for this gatepass" - it belongs to another gate pass; use the right Pawati or reprint it from the gate pass.
 - Gate scan refused "photograph the gatepass": a gate pass with exceptions needs the photo of the signed copy first.
