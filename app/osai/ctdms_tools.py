@@ -146,6 +146,8 @@ def find_invoices(ctx: Context, invoice_no=None, customer=None, principal=None, 
             stmt = stmt.where(col == hit.id)
     if invoice_no:
         stmt = stmt.where(Invoice.invoice_no.ilike(f"%{invoice_no.strip()}%"))
+    if state == "gone_out" and not date_basis:
+        date_basis = "dispatch"                      # "what went yesterday" is about the day it went, not the bill date
     col = Invoice.dispatch_date if date_basis == "dispatch" else Invoice.invoice_date
     if _d(date_from):
         stmt = stmt.where(col >= _d(date_from))
@@ -370,8 +372,8 @@ def _event(a: AuditLog, people: dict) -> dict:
           "what": ACTION_WORDS.get(a.action, a.action.lower().replace("_", " ")),
           "action": a.action, "by": people.get(a.username, a.username) if a.username != "system" else "system",
           "code": a.ref if a.record_type in ("DispatchSlip", "Loading", "Invoice") else None}
-    if a.action in REFUSED and a.reason:
-        ev["note"] = a.reason[:300]          # CTDMS's own refusal message (names in it become stand-ins)
+    if a.reason:                             # refusal message or the reason typed (void, reprint...); names become stand-ins
+        ev["note"] = a.reason[:300]
     return ev
 
 
@@ -389,6 +391,8 @@ def record_history(ctx: Context, invoice_no=None, gatepass=None, loading=None):
             inv = db.scalar(apply_invoice_scope(select(Invoice), ctx.user).where(
                 Invoice.invoice_no.ilike(f"%{invoice_no.strip()}%")).limit(1))
         if inv is None:
+            if _slip_by_number(ctx, invoice_no) is not None:     # "00150" is usually a gate pass, said short
+                return record_history(ctx, gatepass=invoice_no)
             return {"found": 0, "note": f"No invoice {invoice_no} that you can see"}
         title = f"Invoice {inv.invoice_no}"
         conds.append((AuditLog.record_type == "Invoice") & (AuditLog.record_id == str(inv.id)))

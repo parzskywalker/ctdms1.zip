@@ -199,3 +199,23 @@ def test_handbook_menu_paths_exist():
     assert paths
     for group, screen in paths:
         assert screen.strip() in labels, f"handbook names a screen that is not in the menu: {group} › {screen}"
+
+
+def test_bank_fixes_loop_summary_clean_answer_and_gone_out_by_dispatch_day(web, db, osai_on):
+    # the AI keeps calling tools: after the last round it must answer from what it found, not give up
+    loop = [{"calls": [{"name": "refusals", "args": {}}]}] * agent.MAX_ROUNDS
+    agent._test_provider = FakeProvider(script=loop + [{"text": "Kuch refuse nahi mila."}])
+    r = _ask(web("cfa.raipur"), "kal operator ne galat gaadi number daal diya")
+    assert r["ok"] and r["answer"] == "Kuch refuse nahi mila."
+    # a tool call written as text and screen ids never reach the person
+    assert agent._clean("Vehicle no (`e39`) bhara hai, ab e37 chuno. <call:default_api:show_steps{steps:[]}") \
+        == "Vehicle no bhara hai, ab chuno."
+    assert agent._clean("Invoice e-way bill e2e") == "Invoice e-way bill e2e"
+    # "what went" with no basis is counted on the dispatch day
+    from app.osai.ctdms_tools import find_invoices
+    from app.osai.registry import Context
+    from app.services.utils import local_today
+    user = db.scalar(select(User).where(User.username == "admin"))
+    res = find_invoices(Context(db=db, user=user, today=local_today(), screen={}), state="gone_out",
+                        date_from="2000-01-01", date_to="2000-01-02")
+    assert res["basis"] == "dispatch date"

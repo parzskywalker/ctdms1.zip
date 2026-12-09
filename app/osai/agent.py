@@ -7,13 +7,14 @@ cost, time) or an ERROR / BUSY / OFF. The AI only ever sees stand-ins (see priva
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.config import get_settings
-from app.models import OsaiConversation, OsaiFact
+from app.models import Invoice, OsaiConversation, OsaiFact
 from app.osai import ctdms_tools  # noqa: F401  (registers the tools)
 from app.osai import models as model_cfg
 from app.osai.log import is_angry, questions_today, record
@@ -63,11 +64,13 @@ def status(db, user) -> dict:
 def _system(db, user, st: Standins, profile) -> str:
     facts = [st.mask_text(f.fact) for f in db.scalars(select(OsaiFact).where(
         OsaiFact.is_active.is_(True), OsaiFact.agent == profile.key).order_by(OsaiFact.id))]
+    first = db.scalar(select(func.min(Invoice.invoice_date)))
     depots = "all depots" if user.all_cfas else ", ".join(f"{c.code} ({c.name})" for c in user.cfas) or "none"
     parts = [profile.role, "RULES:\n- " + "\n- ".join(profile.rules),
              f"NOW: {local_now():%A %d %B %Y, %H:%M} (India time). Today = {local_today().isoformat()}. "
              f"Dates you pass to tools are YYYY-MM-DD.",
              f"THE PERSON: level {level_of(user)}, CTDMS role {user.role.name}, depots: {depots}.",
+             f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists.",
              "FACTS CONFIRMED BY THE TEAM:\n- " + ("\n- ".join(facts) if facts else "(none yet)"),
              "CTDMS HANDBOOK (screens, steps, rules):\n" + handbook()]
     return "\n\n".join(parts)
@@ -177,8 +180,12 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
                 results.append((call, st.mask_obj(res) if isinstance(res, dict) else {"result": str(res)}))
             turn.append(tool_result_turn(results))
         else:
-            text = text or "Is sawaal mein bahut kadam lag gaye. Thoda aasaan karke poochiye?"
-            flags.append("too_many_steps")
+            flags.append("too_many_steps")       # out of rounds: answer from what the tools found, no more tools
+            turn.append({"role": "user", "parts": [{"text": "Stop looking. Answer now from what you found; say what "
+                                                             "you could not find."}]})
+            reply = provider.generate(system, _flat(chunks) + turn, [])
+            tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
+            text = reply.text or "Is sawaal mein bahut kadam lag gaye. Thoda aasaan karke poochiye?"
     except ProviderError as e:
         err = e
     ms = int((time.monotonic() - t0) * 1000)
@@ -193,7 +200,7 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
         conv.standins, conv.last_at = st.table, utcnow()
         return {"ok": False, "status": err.kind, "answer": msg, "conversation_id": conv.id, "action_id": q.id}
 
-    answer, unknown = st.unmask(text)
+    answer, unknown = st.unmask(_clean(text))
     if unknown:
         flags.append("unknown_token")
     if not answer.strip():
@@ -209,6 +216,15 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     conv.history, conv.standins, conv.last_at = chunks[-KEEP_CHUNKS:], st.table, utcnow()
     return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps,
             "fact": fact, "conversation_id": conv.id, "action_id": a.id, "model": model, "ms": ms}
+
+
+CALL_TEXT = re.compile(r"<call:[^>]*>?.*$", re.S)                  # a tool call the model wrote as text
+ELEMENT_ID = re.compile(r"\s*\(?`?\be\d{1,3}\b`?\)?(?=[\s.,:;)]|$)")   # screen ids (e12) are for show_steps only
+
+
+def _clean(text: str) -> str:
+    """Drop what the model must not show the person: tool calls written as text and screen element ids."""
+    return ELEMENT_ID.sub("", CALL_TEXT.sub("", text or "")).strip()
 
 
 def _short(res) -> dict:

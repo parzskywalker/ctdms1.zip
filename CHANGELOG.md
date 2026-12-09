@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0 - OSAI Helper fixes from the real-life question bank (10 Dec)
+- The 50-question bank (Hindi, Hinglish, angry, nonsense, refusals) was asked to the real Gemini on the practice copy: 42 good, 8 partly right, nothing leaked to Google (pilot_docs\OSAI_BANK_RESULTS.html).
+- Fixed: "00150 kisne void kiya" finds the gate pass (a short number is tried as a gate pass) and gives the reason typed; "kal kitna maal gaya" counts by the day it went, not the bill date; "where do I type the vehicle number" lights up Vehicle no; two vehicles = two gate passes; "Samarth ko bolo" - the helper looks into it itself; rankings list the top 5; "last year's data" says CTDMS starts on its first date; the letter-O vehicle number is corrected, not ticked as right.
+- Answers never show screen ids (e39) or a tool call written as text; when the AI keeps looking it now answers from what it found instead of "too many steps".
+
 ## 1.10.0 - v1.10 (AI agent): OSAI Helper, phase 1
 - OSAI Helper: a side panel on every screen (Alt+A) for the Depot Manager and above (permission ai.use). Ask by typing (or voice in Chrome) in Hindi, Hinglish or English. It reads the open screen (grey buttons and their reason, messages, fields, tables, and a picture of the page with names, amounts, phones and GSTIN greyed out), answers from CTDMS data through read-only tools with links to the records used, and lights up the next step in yellow (numbered, Next / Take me there). Off until the Administrator puts the Gemini key in .env and switches it on (Administration > OSAI agents).
 - Privacy: customer / transporter / principal / auto / person names, amounts, phones and GSTIN reach the AI only as stand-ins (CUSTOMER_3, AMOUNT_7...); CTDMS puts the real values back. Tool results pass an allow-list (free text such as remarks is never sent). The action log shows exactly what was sent.
