@@ -83,7 +83,7 @@
   }
 
   // ---------------------------------------------------------------- the picture (names / amounts greyed out)
-  const AMOUNT = /(?:₹|\bRs\.?|\bINR)\s?-?\d[\d,]*(?:\.\d+)?/gi, PHONE = /(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)/g,
+  const AMOUNT = /(?:₹|\bRs\.?|\bINR)\s?-?\d[\d,]*(?:\.\d+)?/gi, PHONE = /(?<!\d)(?:\+?91[\s-]?)?[6-9](?:[ -]?\d){9}(?!\d)/g,
         GSTIN = /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g;
   let nameRe = null;
   async function loadTerms() {
@@ -158,12 +158,22 @@
     let html = esc(r.answer || '').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|\n)\s*[*-]\s+/g, '$1• ').replace(/\n/g, '<br>');
     if (r.sources && r.sources.length) html += '<div class="osai-src">Dekha: ' + r.sources.map((s) => `<a href="${esc(s.url)}">${esc(s.label)}</a>`).join(' · ') + '</div>';
     if (r.choices && r.choices.length) html += '<div class="osai-ch">' + r.choices.map((c, i) => `<button type="button" class="btn btn-sm osai-chip" data-ch="${i}">${esc(c.label)}</button>`).join('') + '</div>';
+    if (r.proposal) {                    // v1.10.2: a draft the helper prepared - the person checks and sends it
+      const c = r.proposal;
+      html += `<div class="osai-draft" data-pid="${c.id}"><b>${esc(c.title)}</b><div class="small">For: ${esc(c.depot)}</div>`
+        + c.lines.map((l) => `<div>${esc(l)}</div>`).join('')
+        + c.warnings.map((w) => `<div class="osai-warn">⚠ ${esc(w)}</div>`).join('')
+        + (c.needs_mobile ? '<label class="small">Mobile (aap khud likhiye - AI ko nahi jaata)<input type="tel" class="osai-mob" inputmode="numeric" maxlength="14" placeholder="10 digits"></label>' : '')
+        + '<div class="osai-ch"><button type="button" class="btn btn-sm btn-primary" data-draft="send">Approval ke liye bhejo</button>'
+        + '<button type="button" class="btn btn-sm btn-ghost" data-draft="cancel">Hatao</button></div><div class="osai-draft-msg small"></div></div>';
+    }
     if (r.fact) html += `<div class="osai-fact">Yaad rakhun? “${esc(r.fact)}” <button type="button" class="btn btn-sm" data-fact="1">Haan</button> <button type="button" class="btn btn-sm btn-ghost" data-fact="0">Nahi</button></div>`;
     if (r.action_id && r.ok) html += `<div class="osai-fb">Madad mili? <button type="button" class="btn btn-sm btn-ghost" data-fb="1">👍</button><button type="button" class="btn btn-sm btn-ghost" data-fb="0">👎</button>${speakable(r.answer) ? '<button type="button" class="btn btn-sm btn-ghost" data-say="1" title="Read aloud">🔊</button>' : ''}</div>`;
     wait.innerHTML = html; wait.classList.toggle('osai-err', !r.ok);
     wait.querySelectorAll('[data-fb]').forEach((b) => b.addEventListener('click', () => feedback(r.action_id, b.dataset.fb === '1', wait)));
     wait.querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => speak(r.answer)));
     wait.querySelectorAll('[data-ch]').forEach((b) => b.addEventListener('click', () => { const c = r.choices[+b.dataset.ch]; wait.querySelectorAll('[data-ch]').forEach((x) => { x.disabled = true; }); b.classList.add('on'); ask(c.ask || c.label); }));
+    wait.querySelectorAll('[data-draft]').forEach((b) => b.addEventListener('click', () => draft(b, b.dataset.draft)));
     wait.querySelectorAll('[data-fact]').forEach((b) => b.addEventListener('click', () => fact(r.action_id, r.fact, b.dataset.fact === '1', wait)));
     msgs.scrollTop = msgs.scrollHeight;
     if (r.steps && r.steps.length) startSteps(r.steps);
@@ -171,6 +181,20 @@
   function post(url, data) {
     const f = new FormData(); f.append('csrf_token', csrf); Object.entries(data).forEach(([k, v]) => f.append(k, v));
     return fetch(url, {method: 'POST', body: f, headers: {'X-CSRF-Token': csrf}});
+  }
+  async function draft(btn, what) {
+    const box = btn.closest('.osai-draft'), msg = $('.osai-draft-msg', box), mob = $('.osai-mob', box);
+    box.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+    let r;
+    try { r = await (await post(`/osai/proposals/${box.dataset.pid}/${what === 'send' ? 'submit' : 'cancel'}`, {mobile: mob ? mob.value : ''})).json(); }
+    catch (e) { r = {ok: false, message: 'CTDMS se jawab nahi aaya - phir try kijiye.'}; }
+    msg.textContent = r.message || '';
+    if (!r.ok) { box.querySelectorAll('button').forEach((x) => { x.disabled = false; }); return; }
+    if (what === 'send' && r.can_approve) {
+      msg.innerHTML = esc(r.message) + ' <a href="/approvals#osai-drafts">Approvals kholiye</a> - wahan Approve dabaiye.';
+      startSteps([{text: 'Approvals kholiye', url: '/approvals', goal: 'Transporter / rate approve karna', tip: 'Menu: Approvals › Prepared by OSAI Helper'},
+                  {text: 'Approve dabaiye (remarks optional)', target_text: 'Approve'}]);
+    }
   }
   function feedback(id, ok, box) { post('/osai/feedback', {action_id: id, helped: ok ? '1' : '0'}); const fb = box.querySelector('.osai-fb'); if (fb) fb.textContent = ok ? 'Shukriya!' : 'Theek hai - yeh sudhaar ke liye note ho gaya.'; }
   function fact(id, text, yes, box) { post('/osai/fact', {action_id: id, fact: text, confirm: yes ? '1' : '0'}); const f = box.querySelector('.osai-fact'); if (f) f.textContent = yes ? 'Yaad rakh liya.' : 'Theek hai, nahi rakha.'; }

@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 TOKEN_RE = re.compile(r"\b(CUSTOMER|TRANSPORTER|PRINCIPAL|AUTO|PERSON|AMOUNT|PHONE|GSTIN)_(\d+)\b")
 AMOUNT_RE = re.compile(r"(?:₹|\bRs\.?|\bINR)\s?-?\d[\d,]*(?:\.\d+)?", re.I)
-PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
+PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9](?:[ -]?\d){9}(?!\d)")   # also typed in pieces: 98261 23456
 GSTIN_RE = re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b")
 
 # words that do not identify a party on their own ("GUDDA TRANSPORT" is found by "gudda")
@@ -42,6 +42,11 @@ PUBLIC = {
     "date_from", "date_to", "rate_status", "is_current", "payment", "receiving", "items", "rows", "groups",
     "history", "refusals", "invoice_list", "summary", "previous", "current", "later", "per_case_basis", "code",
     "where", "started", "shown", "pending", "why", "error", "loadings",
+    # whats_on_now (1.10.1) and get_gatepass's note
+    "now", "part_of_day", "work", "invoices_without_labels", "labels_not_confirmed", "open_loads",
+    "gatepasses_not_gone_out", "oldest", "gone_out_without_lr", "exceptions", "rate_missing", "deliveries_pending",
+    "dispatched_today", "approvals_waiting_for_you", "suggested_next", "job", "url", "load", "since", "made",
+    "money_note", "prepared", "problems", "warnings", "proposal_id",
 }
 SENSITIVE = {
     "customer": "CUSTOMER", "party": "CUSTOMER", "transporter": "TRANSPORTER", "garage": "TRANSPORTER",
@@ -49,7 +54,7 @@ SENSITIVE = {
     "by": "PERSON", "person": "PERSON", "freight": "AMOUNT", "amount": "AMOUNT", "rate": "AMOUNT",
     "rate_per_case": "AMOUNT", "per_case": "AMOUNT", "sales": "AMOUNT", "value": "AMOUNT", "paid": "AMOUNT",
     "tbb": "AMOUNT", "balance": "AMOUNT", "charge": "AMOUNT", "auto_charge": "AMOUNT", "usual_per_case": "AMOUNT",
-    "phone": "PHONE", "mobile": "PHONE", "gstin": "GSTIN",
+    "phone": "PHONE", "mobile": "PHONE", "gstin": "GSTIN", "started_by": "PERSON",
 }
 
 

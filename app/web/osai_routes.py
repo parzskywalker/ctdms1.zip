@@ -19,6 +19,7 @@ from app.db import get_db
 from app.models import Company, Customer, OsaiAction, OsaiFact, OutsideAuto, Transporter, User
 from app.models.base import utcnow
 from app.osai import agent
+from app.osai import proposals as osai_proposals
 from app.osai import models as model_cfg
 from app.osai.log import can_view, cost_table, record
 from app.osai.profiles import PROFILES
@@ -26,6 +27,7 @@ from app.osai.providers import GeminiProvider, ProviderError
 from app.osai.registry import REGISTRY, level_of
 from app.security.auth import csrf_protect, require
 from app.services import audit
+from app.services.errors import BusinessError
 from app.services import settings_service as cfg
 from app.services.scope import visible_customers
 from app.services.utils import safe_int, to_local
@@ -81,6 +83,52 @@ def osai_fact(form=Depends(get_form), db: Session = Depends(get_db), user: User 
            text=fact, status="OK" if form.get("confirm") == "1" else "REFUSED")
     db.commit()
     return JSONResponse({"ok": True})
+
+
+# ----------------------------------------------------------------------------- v1.10.2: drafts the helper prepared
+@router.post("/osai/proposals/{pid}/submit")
+def osai_proposal_submit(pid: int, form=Depends(get_form), db: Session = Depends(get_db),
+                         user: User = Depends(require("ai.use"))):
+    """The person checked the card and sends it to Approvals (a plain button - the AI cannot press it)."""
+    try:
+        osai_proposals.submit(db, user, pid, form.get("mobile"))
+    except BusinessError as e:
+        db.rollback()
+        return JSONResponse({"ok": False, "message": str(e)})
+    db.commit()
+    return JSONResponse({"ok": True, "message": "Approval ke liye bhej diya - Approvals mein dikhega.",
+                         "can_approve": user.can("ai.approve"), "url": "/approvals"})
+
+
+@router.post("/osai/proposals/{pid}/cancel")
+def osai_proposal_cancel(pid: int, db: Session = Depends(get_db), user: User = Depends(require("ai.use"))):
+    try:
+        osai_proposals.cancel(db, user, pid)
+    except BusinessError as e:
+        db.rollback()
+        return JSONResponse({"ok": False, "message": str(e)})
+    db.commit()
+    return JSONResponse({"ok": True, "message": "Hata diya."})
+
+
+@router.post("/osai/proposals/{pid}/decide")
+def osai_proposal_decide(pid: int, request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                         user: User = Depends(require("ai.approve"))):
+    note = (form.get("note") or "").strip()
+    try:
+        if form.get("decision") == "approve":
+            p = osai_proposals.approve(db, user, pid, note)
+            msg = f"Approved: {osai_proposals.card(p)['title']} - created in CTDMS."
+        else:
+            p = osai_proposals.reject(db, user, pid, note)
+            msg = f"Rejected: {osai_proposals.card(p)['title']}."
+    except BusinessError as e:
+        db.rollback()
+        flash(request, str(e), "error")
+        return redirect("/approvals")
+    db.commit()
+    flash(request, msg, "success")
+    return redirect("/approvals")
 
 
 @router.get("/osai/mask-terms")

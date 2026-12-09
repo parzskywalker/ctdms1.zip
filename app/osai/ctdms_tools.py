@@ -686,3 +686,58 @@ def whats_on_now(ctx: Context):
                for j in order if jobs[j][0] and _may_open(user, jobs[j][2])][:4]
     return {"now": now.strftime("%A %H:%M"), "part_of_day": phase, "work": work, "suggested_next": suggest,
             "_sources": [{"label": "Dashboard", "url": "/"}]}
+
+
+# ----------------------------------------------------------------------------- v1.10.2: prepare for approval
+def _prepared(res: dict, ctx: Context) -> dict:
+    """What the AI gets back (masked like every tool result) and, under _proposal, the card for the panel."""
+    from app.osai import proposals as pr
+    if not res.get("prepared"):
+        return {"prepared": False, "problems": res.get("problems", []), "warnings": res.get("warnings", []),
+                "note": "nothing was prepared - ask the person for what is missing"}
+    p = res["proposal"]
+    return {"prepared": True, "proposal_id": p.id, "warnings": p.warnings or [],
+            "next": "The person checks the card under your answer, types the mobile (new transporter) and presses "
+                    "'Approval ke liye bhejo'; then someone with approval rights approves it in Approvals.",
+            "_proposal": pr.card(p)}
+
+
+@register("prepare_transporter",
+          "Prepare a NEW transporter with its rate card for approval (the person asked to add one). Give its name, "
+          "cash or TBB, and each delivery area with its rate per case, and the date the rates start (YYYY-MM-DD, today "
+          "or later). Never pass a mobile number - the person types it on the card. Nothing is created: CTDMS makes a "
+          "draft card that the person checks and sends to Approvals. If something is missing, ask for it.",
+          {"type": "object", "properties": {
+              "name": {"type": "string"}, "payment": {"type": "string", "enum": ["CASH", "TBB"]},
+              "areas": {"type": "array", "items": {"type": "object", "properties": {
+                  "area": {"type": "string"}, "rate_per_case": {"type": "string"}}, "required": ["area"]}},
+              "effective_from": {"type": "string"}}, "required": ["name"]},
+          min_level=MANAGER, trust="approve", writes=True)
+def prepare_transporter(ctx: Context, name=None, payment=None, areas=None, effective_from=None):
+    from app.osai import proposals as pr
+    res = pr.prepare_new_transporter(ctx.db, ctx.user, name=name or "", payment=payment or "", areas=areas or [],
+                                     effective_from=effective_from, today=ctx.today or date.today(),
+                                     pick_area=lambda t: _area(ctx, t))
+    return _prepared(res, ctx)
+
+
+@register("prepare_rate",
+          "Prepare a rate change (or a first rate) for an EXISTING transporter and one delivery area, for approval: "
+          "transporter, area, the new rate per case and the date it starts (YYYY-MM-DD, today or later). Nothing is "
+          "changed: CTDMS makes a draft card that the person checks and sends to Approvals. It warns when the rate is "
+          "far from the current one (e.g. 1800 for 18).",
+          {"type": "object", "properties": {
+              "transporter": {"type": "string"}, "area": {"type": "string"}, "rate_per_case": {"type": "string"},
+              "effective_from": {"type": "string"}}, "required": ["transporter", "area", "rate_per_case"]},
+          min_level=MANAGER, trust="approve", writes=True)
+def prepare_rate(ctx: Context, transporter=None, area=None, rate_per_case=None, effective_from=None):
+    from app.osai import proposals as pr
+    t, tc = _transporter(ctx, transporter or "")
+    if t is None:
+        return _ask_back("transporter", tc, transporter or "")
+    a, ac = _area(ctx, area or "")
+    if a is None:
+        return _ask_back("area", ac, area or "")
+    res = pr.prepare_rate(ctx.db, ctx.user, transporter=t, area=a, rate=rate_per_case, effective_from=effective_from,
+                          today=ctx.today or date.today())
+    return _prepared(res, ctx)

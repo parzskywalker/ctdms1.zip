@@ -262,3 +262,135 @@ def test_whats_on_now_orders_the_day_and_offers_choices(web, db, osai_on):
         {"text": "Subah ka kaam:"}])
     r = _ask(web("cfa.raipur"), "ab kya karu", {"path": "/"})
     assert [c["label"] for c in r["choices"]] == ["Labels (4)", "Gate pass"] and r["choices"][0]["ask"]
+
+
+def test_whats_on_now_reaches_the_ai_through_the_allow_list_without_names(db):
+    from datetime import datetime
+    from app.osai.registry import Context
+    from app.services.utils import local_today
+    from app.models import Loading
+    user = _u(db, "cfa.raipur")
+    db.add(Loading(cfa_id=user.cfas[0].id, vehicle_no="CG04JC8381", created_by_id=user.id))
+    db.flush()
+    res = REGISTRY["whats_on_now"].fn(Context(db=db, user=user, today=local_today(), now=datetime(2026, 12, 10, 9, 30)))
+    assert res["work"]["open_loads"][0]["started_by"] == user.full_name
+    st = Standins().load_names(db)
+    masked = st.mask_obj({k: v for k, v in res.items() if not k.startswith("_")})
+    work = masked["work"]
+    for k in ("invoices_without_labels", "labels_not_confirmed", "open_loads", "gatepasses_not_gone_out",
+              "gone_out_without_lr", "exceptions", "approvals_waiting_for_you"):
+        assert k in work, f"{k} was dropped before the AI saw it"
+    assert masked["part_of_day"] and all(j.get("job") and j.get("url") for j in masked["suggested_next"])
+    assert masked["work"]["open_loads"][0]["started_by"].startswith("PERSON_")   # who started it goes as a stand-in
+    assert st.leaks(json.dumps(masked, ensure_ascii=False)) == []
+
+
+def test_an_answer_never_ends_empty_or_promises_options_it_does_not_give(web, db, osai_on):
+    screen = {"path": "/loadings/1/make", "fields": [{"id": "e37", "label": "Local auto"}]}
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "show_steps", "args": {"steps": [{"text": "Local auto chuniye", "target": "e37"}]}}]},
+        {"text": ""}])
+    r = _ask(web("cfa.raipur"), "bc ye button kaam kyu nahi karta", screen)
+    assert "Local auto chuniye" in r["answer"] and "Pata nahi" not in r["answer"]
+    agent._test_provider = FakeProvider(script=[{"text": "Samajh nahi aaya. Kya aap inmein se kuch karna chahte hain:"}])
+    r = _ask(web("cfa.raipur"), "tu bhi bekar hai", {"path": "/"})
+    assert r["choices"], "the answer promised choices, so the day's jobs are given as buttons"
+
+
+# ----------------------------------------------------------------------------- v1.10.2: prepared for approval
+def _prep_new(web, name="Shree Ganesh Roadlines", rate="35"):
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "prepare_transporter", "args": {
+            "name": name, "payment": "TBB", "effective_from": local_today().isoformat(),
+            "areas": [{"area": "Bilaspur", "rate_per_case": rate}]}}]},
+        {"text": "Card bana diya - check karke Approval ke liye bhejiye."}])
+    return _ask(web("cfa.raipur"), f"naya transporter {name}, Bilaspur {rate} rupay case, TBB, mobile 98261 23456", {"path": "/"})
+
+
+def test_the_helper_only_prepares_a_new_transporter_and_the_person_sends_it(web, db, osai_on):
+    from app.models import OsaiProposal, Transporter
+    from app.osai import proposals as pr
+    before = db.scalar(select(func.count()).select_from(Transporter))
+    r = _prep_new(web)
+    card = r["proposal"]
+    assert card["needs_mobile"] and "Shree Ganesh Roadlines" in card["title"] and "Bilaspur" in card["lines"][0]
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(Transporter)) == before        # nothing in the masters yet
+    p = db.get(OsaiProposal, card["id"])
+    assert p.status == "DRAFT" and p.cfa.code == "RPR"                              # his own depot
+    sent = "\n".join(agent._test_provider.sent)
+    assert "98261" not in sent and "23456" not in sent                              # the mobile never reaches the AI
+    assert not any(t.name in ("submit", "approve") or "approve" in t.name for t in REGISTRY.values())
+    assert REGISTRY["prepare_transporter"].writes and REGISTRY["prepare_transporter"].trust == "approve"
+    w = web("cfa.raipur")
+    assert w.post(f"/osai/proposals/{p.id}/submit", {"mobile": "98261 23456"}).json()["ok"]
+    db.expire_all()
+    assert db.get(OsaiProposal, p.id).status == "SUBMITTED" and db.get(OsaiProposal, p.id).data["mobile"] == "9826123456"
+    assert "Shree Ganesh Roadlines" in w.get("/approvals").text                    # in his Approvals queue
+
+
+def test_approving_creates_the_transporter_for_his_depot_and_records_a_self_approval(web, db, osai_on):
+    from app.models import AuditLog, OsaiProposal, Transporter, TransporterRate
+    p_id = _prep_new(web, name="Ganesh Test Carriers")["proposal"]["id"]
+    w = web("cfa.raipur")
+    w.post(f"/osai/proposals/{p_id}/submit", {"mobile": "9826123456"})
+    w.post(f"/osai/proposals/{p_id}/decide", {"decision": "approve", "note": "ok"})
+    db.expire_all()
+    p = db.get(OsaiProposal, p_id)
+    assert p.status == "APPROVED"
+    t = db.get(Transporter, p.result["transporter_id"])
+    assert t.name == "Ganesh Test Carriers" and t.payment_mode == "TBB" and t.mobile == "9826123456"
+    assert [c.code for c in t.served_depots] == ["RPR"]                               # his depot only
+    rates = list(db.scalars(select(TransporterRate).where(TransporterRate.transporter_id == t.id)))
+    assert len(rates) == 1 and rates[0].status == "APPROVED" and rates[0].cfa.code == "RPR"
+    assert str(rates[0].rate_per_case) == "35.00"
+    a = db.scalar(select(AuditLog).where(AuditLog.action == "OSAI_PROPOSAL_APPROVED", AuditLog.record_id == str(p_id)))
+    assert a is not None and json.loads(a.details)["self_approved"] is True if isinstance(a.details, str) else a.details["self_approved"]
+
+
+def test_another_depot_cannot_approve_and_a_rate_far_off_is_flagged(web, db, osai_on):
+    from app.models import CFA, OsaiProposal, Role, Transporter, TransporterRate, User
+    from app.osai import proposals as pr
+    from app.services.errors import BusinessError
+    card = _prep_new(web, name="Far Off Movers", rate="1800")["proposal"]
+    assert any("1800" in w_ and "18.00" in w_ for w_ in card["warnings"])           # "did you mean 18?"
+    web("cfa.raipur").post(f"/osai/proposals/{card['id']}/submit", {"mobile": ""})
+    other = User(username="cfa.bilaspur.t", full_name="Test Bilaspur Manager", password_hash="x",
+                 role_id=db.scalar(select(Role.id).where(Role.code == "CFA_MANAGER")))
+    other.cfas = [db.scalar(select(CFA).where(CFA.code == "BSP"))]
+    db.add(other)
+    db.flush()
+    with pytest.raises(BusinessError):
+        pr.approve(db, other, card["id"])
+    db.rollback()
+    # a rate change for an existing transporter - one this test creates, so no other test's rates move
+    from datetime import timedelta
+    w = web("cfa.raipur")
+    pid0 = _prep_new(web, name="Rate Change Test Lines", rate="35")["proposal"]["id"]
+    w.post(f"/osai/proposals/{pid0}/submit", {})
+    w.post(f"/osai/proposals/{pid0}/decide", {"decision": "approve"})
+    db.expire_all()
+    t = db.get(Transporter, db.get(OsaiProposal, pid0).result["transporter_id"])
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "prepare_rate", "args": {"transporter": "Rate Change Test Lines", "area": "Bilaspur",
+                                                    "rate_per_case": "32",
+                                                    "effective_from": (local_today() + timedelta(days=1)).isoformat()}}]},
+        {"text": "Rate card tayyar."}])
+    r = _ask(web("cfa.raipur"), "rate change test lines ka bilaspur 32 kar do kal se", {"path": "/"})
+    pid = r["proposal"]["id"]
+    w.post(f"/osai/proposals/{pid}/submit", {})
+    w.post(f"/osai/proposals/{pid}/decide", {"decision": "approve"})
+    db.expire_all()
+    rates = {x.id: x for x in db.scalars(select(TransporterRate).where(TransporterRate.transporter_id == t.id))}
+    new = rates[db.get(OsaiProposal, pid).result["rate_ids"][0]]
+    assert new.status == "APPROVED" and str(new.rate_per_case) == "32.00" and new.cfa.code == "RPR"
+    old = next(x for x in rates.values() if x.id != new.id)
+    assert old.effective_to == new.effective_from - timedelta(days=1)          # the old version closes the day before
+
+
+def test_a_new_name_is_taken_as_typed_never_rebuilt_from_another_records_stand_in():
+    q = "naya transporter add karna hai Shree Ganesh Roadlines, Kawardha 35 rupay case, TBB, 1 jan se"
+    real = lambda t: "Shree Ganesh Medicos"          # noqa: E731 - 'Ganesh' was masked as this customer
+    assert agent._as_typed("Shree CUSTOMER_5 Roadlines", q, real) == "Shree Ganesh Roadlines"
+    assert agent._as_typed("CUSTOMER_5 Roadlines", q, real) == "Shree Ganesh Roadlines"
+    assert agent._as_typed("Plain Name", q, real) is None

@@ -74,6 +74,37 @@ class OsaiFact(Base):
     created_by = relationship("User")
 
 
+class OsaiProposal(Base):
+    """v1.10.2: something an agent PREPARED for a person to check - a new transporter with its rate card, or a rate
+    change. Nothing reaches the masters until a person with ai.approve approves it on the Approvals screen; then
+    CTDMS creates it through the same services as the rate-card screen. DRAFT (the agent made it) -> SUBMITTED (the
+    person checked it and sent it) -> APPROVED / REJECTED, or CANCELLED."""
+    __tablename__ = "osai_proposals"
+
+    DRAFT, SUBMITTED, APPROVED, REJECTED, CANCELLED = "DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "CANCELLED"
+    NEW_TRANSPORTER, RATE = "NEW_TRANSPORTER", "RATE"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    cfa_id: Mapped[int | None] = mapped_column(ForeignKey("cfas.id"), index=True)   # his depot; None = every depot
+    agent: Mapped[str] = mapped_column(String(40), default="osai_helper")
+    kind: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(12), default="DRAFT", index=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)          # what was prepared (+ the mobile he typed)
+    warnings: Mapped[list | None] = mapped_column(JSON, default=list)
+    action_id: Mapped[int | None] = mapped_column(Integer)           # the TOOL_CALL in the action log
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict | None] = mapped_column(JSON)                # what was created (transporter id, rate ids)
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    decided_by = relationship("User", foreign_keys=[decided_by_id])
+    cfa = relationship("CFA")
+
+
 # --------------------------------------------------------------------------- the action log cannot be changed
 APPEND_ONLY_SQLITE = [
     "CREATE TRIGGER IF NOT EXISTS osai_actions_no_update BEFORE UPDATE ON osai_actions "

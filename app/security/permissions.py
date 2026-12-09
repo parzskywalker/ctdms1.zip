@@ -65,6 +65,7 @@ PERMISSIONS: dict[str, str] = {
     # v1.10 (AI agent) - OSAI agents
     "ai.use": "Use the OSAI Helper (AI agent): ask questions, explain errors, prepare changes for approval",
     "ai.admin": "OSAI settings, everybody's action log, AI cost, shared memory",
+    "ai.approve": "Approve what an OSAI agent prepared (new transporter / rate card) - own drafts too, audited",
 }
 
 PERMISSION_GROUPS: list[tuple[str, list[str]]] = [
@@ -80,7 +81,7 @@ PERMISSION_GROUPS: list[tuple[str, list[str]]] = [
     ("Reconciliation", ["recon.view", "recon.edit", "recon.approve", "recon.pay"]),
     ("Administration", ["audit.view", "admin.users", "admin.roles", "admin.settings", "admin.integrations",
                         "admin.backup"]),
-    ("OSAI agents", ["ai.use", "ai.admin"]),
+    ("OSAI agents", ["ai.use", "ai.approve", "ai.admin"]),
 ]
 
 ALL = list(PERMISSIONS)
@@ -96,9 +97,9 @@ DEFAULT_ROLES: dict[str, dict] = {
     "MANAGEMENT": {
         "name": "Management",
         "description": "Management dashboard, Final Reports / MIS and dispatch monitoring across all companies and "
-                       "depots. Read-only: no Master Settings.",
+                       "depots. Read-only (no Master Settings), except approving what the OSAI Helper prepared.",
         "permissions": ["dashboard.view", "mis.view", "report.view", "data.export", "invoice.view", "dispatch.view",
-                        "master.use", "ai.use"],
+                        "master.use", "ai.use", "ai.approve"],
         "all_scope": True,
     },
     "ACCOUNTS": {
@@ -118,7 +119,7 @@ DEFAULT_ROLES: dict[str, dict] = {
                         "dispatch.group_cross_company", "transporter.override_eligibility", "case.print",
                         "case.reprint", "gate.exception", "pawati.print", "pawati.cancel", "pawati.receive",
                         "lr_book.manage", "override.request", "override.approve", "master.use",
-                        "load.plan", "exception.approve", "ai.use"],
+                        "load.plan", "exception.approve", "ai.use", "ai.approve"],
         "all_scope": False,
     },
     "DISPATCH_OPERATOR": {

@@ -32,7 +32,7 @@ def exceptions(request: Request, db: Session = Depends(get_db), user: User = Dep
 
 @router.get("/approvals")
 def approvals(request: Request, db: Session = Depends(get_db),
-              user: User = Depends(require_any("override.approve", "rate.approve", "recon.approve"))):
+              user: User = Depends(require_any("override.approve", "rate.approve", "recon.approve", "ai.approve"))):
     overrides = []
     if user.can("override.approve"):
         stmt = apply_invoice_scope(select(InvoiceOverride, Invoice).join(Invoice, InvoiceOverride.invoice_id == Invoice.id),
@@ -55,9 +55,11 @@ def approvals(request: Request, db: Session = Depends(get_db),
                                 .where(TransporterBill.status.in_([BillStatus.MATCHED, BillStatus.VARIANCE]))
                                 .order_by(TransporterBill.bill_date)))
     tprev = {r.id: db.get(TransporterRate, r.previous_rate_id) if r.previous_rate_id else None for r in trates}
+    from app.osai import proposals as osai_proposals
+    drafts = [(d, osai_proposals.card(d)) for d in osai_proposals.waiting_for(db, user)]
     return render(request, "approvals.html", {"title": "Approvals", "overrides": overrides, "rates": rates,
                                               "prev": prev, "bills": bills, "fields": OverrideField.LABELS,
-                                              "trates": trates, "tprev": tprev})
+                                              "trates": trates, "tprev": tprev, "drafts": drafts})
 
 
 @router.post("/overrides/{ov_id:int}/decide")
@@ -78,7 +80,7 @@ def decide(ov_id: int, request: Request, decision: str = Form(...), remarks: str
 
 @router.get("/approvals/history")
 def approval_history(request: Request, db: Session = Depends(get_db),
-                     user: User = Depends(require_any("override.approve", "rate.approve", "recon.approve"))):
+                     user: User = Depends(require_any("override.approve", "rate.approve", "recon.approve", "ai.approve"))):
     """What has been decided, by whom and when - only the kinds of item this user may approve, only inside the
     user's company / depot scope. The minimum needed to see how earlier approvals went (no financial reports)."""
     days = min(safe_int(request.query_params.get("days"), 90, minimum=1), 730)

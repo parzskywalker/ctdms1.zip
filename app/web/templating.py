@@ -139,7 +139,7 @@ NAV = [
         ("Customer Alerts", "/notifications", "dispatch.operate", "bell"),
     ]),
     ("Approvals", [
-        ("Approvals", "/approvals", "override.approve|rate.approve|recon.approve", "check"),
+        ("Approvals", "/approvals", "override.approve|rate.approve|recon.approve|ai.approve", "check"),
         ("Approval History", "/approvals/history", "override.approve|rate.approve|recon.approve", "history"),
     ]),
     ("Accounts", [

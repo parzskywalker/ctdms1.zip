@@ -740,3 +740,10 @@ body.osai-open .osai-btn { display: none; }
   border-radius: 16px 16px 0 0; } .osai-btn { bottom: 64px; right: 12px; } }
 @media print { .osai, .osai-btn, .osai-badge, .osai-tip { display: none !important; } .osai-hl { outline: 0 !important; box-shadow: none !important; } }
 @media (min-width: 701px) { body.osai-open .main { margin-right: min(400px, 100vw); } }  /* the page moves aside, the panel never hides it */
+
+/* v1.10.2: a draft the OSAI Helper prepared */
+.osai-draft { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--osai-hl, #facc15); border-radius: 8px; background: #fffdf2; font-size: 13px; }
+.osai-draft label { display: block; margin-top: 6px; }
+.osai-draft input { width: 100%; margin-top: 2px; }
+.osai-warn { color: var(--warn, #b45309); margin-top: 4px; }
+.osai-draft-msg { margin-top: 6px; }

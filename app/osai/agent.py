@@ -18,7 +18,7 @@ from app.models import Invoice, OsaiConversation, OsaiFact
 from app.osai import ctdms_tools  # noqa: F401  (registers the tools)
 from app.osai import models as model_cfg
 from app.osai.log import is_angry, questions_today, record
-from app.osai.privacy import Standins
+from app.osai.privacy import TOKEN_RE, Standins
 from app.osai.profiles import PROFILES
 from app.osai.providers import FakeProvider, GeminiProvider, ProviderError, tool_result_turn
 from app.osai.registry import REGISTRY, Context, level_of, tools_for
@@ -66,13 +66,17 @@ def _system(db, user, st: Standins, profile) -> str:
     facts = [st.mask_text(f.fact) for f in db.scalars(select(OsaiFact).where(
         OsaiFact.is_active.is_(True), OsaiFact.agent == profile.key).order_by(OsaiFact.id))]
     first = db.scalar(select(func.min(Invoice.invoice_date)))
+    from app.models import CFA
+    all_depots = ", ".join(c.name for c in db.scalars(select(CFA).order_by(CFA.name)))
     depots = "all depots" if user.all_cfas else ", ".join(f"{c.code} ({c.name})" for c in user.cfas) or "none"
     parts = [profile.role, "RULES:\n- " + "\n- ".join(profile.rules),
              f"NOW: {local_now():%A %d %B %Y, %H:%M} (India time). Today = {local_today().isoformat()}. "
              f"Dates you pass to tools are YYYY-MM-DD. A date said without a year ('1 jan', '5 tarikh') means the "
              f"NEXT such date for a future change (a rate 'from 1 jan' in December = 1 January next year) and the "
              f"LAST such date for a past question.",
-             f"THE PERSON: level {level_of(user)}, CTDMS role {user.role.name}, depots: {depots}.",
+             f"THE PERSON: level {level_of(user)}, CTDMS role {user.role.name}, depots this login may see: {depots}. "
+             f"(CTDMS has these depots: {all_depots}. For a depot not in his list say his login cannot see it - "
+             f"never that it is not in CTDMS.)",
              f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists.",
              "MENUS THIS PERSON CAN OPEN (send them only here; anything else needs someone else's login): "
              + "; ".join(f"{g} › {label} ({url})" for g, items in nav_for(user) for label, url, _i in items),
@@ -122,9 +126,9 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
                 "conversation_id": conv.id, "action_id": q.id}
     limit = int(cfg.get(db, "osai.daily_limit_per_user") or 0)
     if limit and questions_today(db, user) > limit:
-        record(db, user, "ERROR", agent=agent, conversation_id=conv.id, ref_id=q.id, status="BUSY",
+        record(db, user, "ERROR", agent=agent, conversation_id=conv.id, ref_id=q.id, status="LIMIT",
                text="daily question limit")
-        return {"ok": False, "status": "BUSY", "answer": "Aaj ke sawaal poore ho gaye (daily limit). Kal phir poochiye.",
+        return {"ok": False, "status": "LIMIT", "answer": "Aaj ke sawaal poore ho gaye (daily limit). Kal phir poochiye.",
                 "conversation_id": conv.id, "action_id": q.id}
 
     provider, model = provider_for(db)
@@ -147,6 +151,8 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     by_name = {t.name: t for t in tools}
     ctx = Context(db=db, user=user, today=local_today(), screen=screen)
     sources, steps, choices, pending_fact = [], [], [], None
+    renamed = {}
+    proposal = None
     day_jobs = []
     tin = tout = 0
     t0 = time.monotonic()
@@ -164,6 +170,11 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             for call in reply.calls:
                 tool = by_name.get(call["name"])
                 args = st.unmask_obj(call.get("args") or {})
+                if call["name"] == "prepare_transporter" and isinstance((call.get("args") or {}).get("name"), str):
+                    typed = _as_typed(call["args"]["name"], question, st.real)   # a NEW name: as he typed it
+                    if typed:
+                        renamed[call["args"]["name"]] = typed            # the answer uses the same name
+                        args["name"] = typed
                 if tool is None:
                     res = {"error": f"no tool called {call['name']} for this person"}
                     status_ = "REFUSED"
@@ -181,6 +192,8 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
                     steps = res["_steps"]
                 if isinstance(res, dict) and res.get("_choices"):
                     choices = res.pop("_choices")
+                if isinstance(res, dict) and res.get("_proposal"):
+                    proposal = res.pop("_proposal")
                 if call["name"] == "whats_on_now" and isinstance(res, dict):
                     day_jobs = res.get("suggested_next") or []
                 if isinstance(res, dict) and res.get("_fact"):
@@ -214,13 +227,23 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     if text_steps and not steps:
         steps = REGISTRY["show_steps"].fn(ctx, steps=text_steps)["_steps"]
         flags.append("steps_from_text")
+    for raw, typed in renamed.items():          # 'Shree CUSTOMER_5 Roadlines' in the answer -> the name as typed
+        text = text.replace(raw, typed)
     answer, unknown = st.unmask(_clean(text))
     if unknown:
         flags.append("unknown_token")
+    if not answer.strip() and steps:            # it only lit the steps: say them, never "pata nahi"
+        answer = "Ye kijiye:\n" + "\n".join(f"{i}. {st_['text']}" for i, st_ in enumerate(steps[:4], 1))
+        flags.append("answer_from_steps")
     if not answer.strip():
         answer = "Pata nahi - is par mere paas jawab nahi hai."
         flags.append("empty")
     steps = [{k: (st.unmask(v)[0] if isinstance(v, str) else v) for k, v in s.items()} for s in steps]
+    if not choices and not steps and not day_jobs and answer.rstrip().endswith(":"):
+        try:                                    # "kya aap inmein se ... :" with nothing after it: today's jobs as buttons
+            day_jobs = REGISTRY["whats_on_now"].fn(ctx).get("suggested_next") or []
+        except Exception:  # noqa: BLE001 - a missing list must never break the answer
+            day_jobs = []
     if not choices and day_jobs:              # it looked up the day's work but gave no buttons: give the jobs as buttons
         choices = [{"label": j["job"] + (f" ({j['count']})" if j.get("count") else ""),
                     "ask": "Mujhe ye karna hai: " + j["job"]} for j in day_jobs[:3]]
@@ -232,12 +255,12 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             flags.append("auto_steps")
     fact = st.unmask(pending_fact)[0] if pending_fact else None
     a = record(db, user, "ANSWER", agent=agent, conversation_id=conv.id, ref_id=q.id, screen=path, text=answer,
-               data={"sources": sources[:30], "steps": steps, "choices": choices, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
+               data={"sources": sources[:30], "steps": steps, "choices": choices, "proposal": proposal, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
                tokens_in=tin, tokens_out=tout, cost_usd=model_cfg.cost_usd(model, tin, tout), duration_ms=ms,
                flags=flags or None)
     chunks.append(_strip_images(turn))
     conv.history, conv.standins, conv.last_at = chunks[-KEEP_CHUNKS:], st.table, utcnow()
-    return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps, "choices": choices,
+    return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps, "choices": choices, "proposal": proposal,
             "fact": fact, "conversation_id": conv.id, "action_id": a.id, "model": model, "ms": ms}
 
 
@@ -266,6 +289,42 @@ def _steps_from_text(text: str) -> tuple[str, list]:
 
 
 LEAD_JUNK = re.compile(r"^[\u0600-\u06FF\u0750-\u077F#~`|\s]+")   # stray characters some answers start with
+
+
+def _as_typed(name_with_tokens: str, question: str, real=lambda t: None) -> str | None:
+    """A new name the AI wrote with stand-ins in it ('Shree CUSTOMER_5 Roadlines' because 'Ganesh' is part of a
+    customer's name) is taken back from the person's own words, so another record's full name never slips in.
+    A stand-in is replaced by the typed words just before / after the plain words that are part of that record."""
+    if not TOKEN_RE.search(name_with_tokens or ""):
+        return None
+    words = re.findall(r"\S+", question or "")
+    low = [w.lower().strip(",.") for w in words]
+    pieces = re.split(r"(\b(?:CUSTOMER|TRANSPORTER|PRINCIPAL|AUTO|PERSON|AMOUNT|PHONE|GSTIN)_\d+\b)", name_with_tokens)
+    for start in range(len(words)):
+        i, out, ok = start, [], True
+        for piece in pieces:
+            if not piece.strip():
+                continue
+            if TOKEN_RE.fullmatch(piece.strip()):
+                inside = {x.lower() for x in re.findall(r"\w+", real(piece.strip()) or "")}
+                took = 0
+                while i < len(words) and took < 4 and low[i] in inside:
+                    out.append(words[i].strip(",."))
+                    i, took = i + 1, took + 1
+                ok = ok and took > 0
+            else:
+                for w in piece.split():
+                    if i < len(words) and low[i] == w.lower().strip(",."):
+                        out.append(words[i].strip(",."))
+                        i += 1
+                    else:
+                        ok = False
+                        break
+            if not ok:
+                break
+        if ok and out:
+            return " ".join(out)
+    return None
 
 
 def _clean(text: str) -> str:

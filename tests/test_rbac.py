@@ -112,7 +112,8 @@ def test_default_role_permissions_match_the_brief():
 EXPECTED_GROUPS = {
     "ADMIN": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Approvals", "Accounts", "Master Settings", "Reports & MIS",
               "Administration", "Help"],
-    "MANAGEMENT": ["Dashboard", "Operations", "Dispatch Monitoring", "Reports & MIS", "Help"],
+    # v1.10.2: Management approves what the OSAI Helper prepared (owner, 10 Dec 2026) - so it gets Approvals
+    "MANAGEMENT": ["Dashboard", "Operations", "Dispatch Monitoring", "Approvals", "Reports & MIS", "Help"],
     "ACCOUNTS": ["Dashboard", "Operations", "Dispatch Monitoring", "Approvals", "Accounts", "Reports & MIS", "Help"],
     "CFA_MANAGER": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Approvals", "Operational Reports", "Help"],
     "DISPATCH_OPERATOR": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Help"],
@@ -433,7 +434,15 @@ def test_approval_screens_only_for_approvers():
     for role in ("CHECKER", "CFA_MANAGER", "ACCOUNTS", "ADMIN"):
         assert client(role).get("/approvals").status_code == 200, role
         assert client(role).get("/approvals/history").status_code == 200, role
-    for role in ("DISPATCH_OPERATOR", "VIEWER", "MANAGEMENT"):
+    # v1.10.2 (owner, 10 Dec 2026): Management approves what the OSAI Helper prepared - it sees only that section
+    html = client("MANAGEMENT").get("/approvals").text
+    assert "Prepared by OSAI Helper" in html and "Manual override requests" not in html
+    assert "Transporter rate-card changes" not in html and "Freight rate changes" not in html
+    m = client("MANAGEMENT")
+    assert m.post("/overrides/1/decide", data={"decision": "approve"}, follow_redirects=False).status_code == 403
+    assert m.post("/rates/1/decide", data={"decision": "approve"}, follow_redirects=False).status_code == 403
+    assert m.post("/rate-cards/approve-all", data={}, follow_redirects=False).status_code == 403
+    for role in ("DISPATCH_OPERATOR", "VIEWER"):
         assert client(role).get("/approvals").status_code == 403, role
         assert client(role).get("/approvals/history").status_code == 403, role
         assert client(role).post("/overrides/1/decide", data={"decision": "approve"},

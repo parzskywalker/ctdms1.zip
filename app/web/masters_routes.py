@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.services.master_codes import next_code
 from app.models import (
     CFA, Company, Customer, CustomerDeliveryLocation, CustomerTypeMaster, ERPCodeMapping, ERPFieldMapping, ERPSystem, FreightRate, ImportTemplate,
     Invoice, InvoiceMarking, LocalAutoRate, Location, OutsideAuto, Transporter, User,
@@ -352,18 +353,7 @@ def _cell(obj, f: F):
 
 
 def _next_code(db: Session, md: MasterDef) -> tuple[str | None, str | None]:
-    """The code of the last record entered, and the next one after it (GUM0457 -> GUM0458; zeros kept), skipping codes
-    already used. None when the last code does not end in a number."""
-    last = db.scalar(select(md.model.code).where(md.model.code.isnot(None)).order_by(md.model.id.desc()).limit(1))
-    m = re.fullmatch(r"(.*?)(\d+)", (last or "").strip())
-    if not m:
-        return last, None
-    head, num = m.group(1), m.group(2)
-    for i in range(1, 200):
-        cand = f"{head}{int(num) + i:0{len(num)}d}"
-        if not db.scalar(select(md.model.id).where(func.upper(md.model.code) == cand.upper())):
-            return last, cand
-    return last, None
+    return next_code(db, md.model)
 
 
 @router.get("/masters/{key}/new")
