@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select
 
 from app.config import get_settings
 from app.models import (
-    AuditLog, CaseScan, CFA, Company, Customer, DispatchCase, DispatchSlip, Invoice, InvoiceStatus, Loading, Location,
+    AuditLog, CaseScan, CaseStatus, CFA, Company, Customer, DispatchCase, DispatchSlip, Invoice, InvoiceStatus, Loading, Location,
     OutsideAuto, Transporter, TransporterRate, User,
 )
 from app.models.freight import RateStatus
@@ -283,6 +283,7 @@ def get_gatepass(ctx: Context, number=None):
             "auto": slip.outside_auto.name if slip.outside_auto else None, "vehicle": slip.vehicle_no,
             "cases": slip.total_cases, "invoices": slip.invoice_count, "freight": slip.freight_total,
             "auto_charge": slip.auto_charge, "charge": slip.total_charge, "paid": slip.amount_paid,
+            "money_note": "charge = freight + auto_charge = the total of this gate pass",
             "payment": slip.payment_status, "void": slip.is_void,
             "gone_out": to_local(slip.gate_out_at).isoformat(timespec="minutes") if slip.gate_out_at else None,
             "loadings": [lo.number for lo in loads],
@@ -511,6 +512,43 @@ def refusals(ctx: Context, date_from=None, date_to=None, invoice_no=None):
 
 
 # ----------------------------------------------------------------------------- the screen: light up the next steps
+def _record_url(ctx, url: str) -> str:
+    """Links written with a record's number ('/loadings/L-0001', '/gatepass/DS/RPR/2627/00016') -> the real page."""
+    m = re.fullmatch(r"/loadings/L-?0*(\d+)(/.*)?", url, re.I)
+    if m:
+        return f"/loadings/{m.group(1)}{m.group(2) or ''}"
+    m = re.fullmatch(r"/gatepass/((?:DS/)?[A-Z]+/\d{4}/\d+)", url, re.I)
+    if m:
+        slip = _slip_by_number(ctx, m.group(1))
+        return f"/gatepass/{slip.id}" if slip is not None else ""
+    return url
+
+
+def _menu_url(user, words: str) -> str:
+    """The link of the menu a step names ('Dispatch desk › Loading', 'Loading screen par jaiye'), if it names one."""
+    from app.web.templating import nav_for
+    w = (words or "").lower()
+    best = ""
+    for _g, items in nav_for(user):
+        for label, u, _i in items:
+            name = label.lower().split("· ")[-1].strip()
+            if len(name) >= 4 and re.search(r"(?<![a-z])" + re.escape(name) + r"(?![a-z])", w) and len(name) > len(best):
+                best, url = name, u
+    return url if best else ""
+
+
+def _may_open(user, url: str) -> bool:
+    """The url is one of this person's menus (or a page under one, e.g. /gatepass/12 under /gatepass)."""
+    from app.web.templating import nav_for
+    path = url.split("?", 1)[0].rstrip("/") or "/"
+    for _g, items in nav_for(user):
+        for _label, u, _i in items:
+            u = u.rstrip("/") or "/"
+            if path == u or (u != "/" and path.startswith(u + "/")):
+                return True
+    return False
+
+
 @register("show_steps",
           "Light up, in yellow on the person's screen, where to click / choose / type, as numbered steps. Each step: "
           "text (short, the person's language) and EITHER target = an id from the screen report (fields / buttons / "
@@ -520,8 +558,13 @@ def refusals(ctx: Context, date_from=None, date_to=None, invoice_no=None):
               "steps": {"type": "array", "items": {"type": "object", "properties": {
                   "text": {"type": "string"}, "target": {"type": "string"}, "target_text": {"type": "string"},
                   "url": {"type": "string"}}, "required": ["text"]}},
-              "why": {"type": "string", "description": "one line: what was wrong"}}, "required": ["steps"]}, ui=True)
-def show_steps(ctx: Context, steps=None, why=None):
+              "why": {"type": "string", "description": "one line: what was wrong"},
+              "goal": {"type": "string", "description": "the whole job these steps finish, e.g. 'Gate pass for CG04JC8381' "
+                                                        "(shown pinned while the person moves across screens)"},
+              "tip": {"type": "string", "description": "one short learning tip shown when the job is done: the menu "
+                                                       "path or shortcut key to do it alone next time"}},
+           "required": ["steps"]}, ui=True)
+def show_steps(ctx: Context, steps=None, why=None, goal=None, tip=None):
     ids = set()
     for sect in ("fields", "buttons", "grey_buttons", "links"):
         ids |= {str(x.get("id")) for x in (ctx.screen.get(sect) or []) if isinstance(x, dict) and x.get("id")}
@@ -529,16 +572,39 @@ def show_steps(ctx: Context, steps=None, why=None):
     for s in (steps or [])[:8]:
         if not isinstance(s, dict) or not s.get("text"):
             continue
-        step = {"text": str(s["text"])[:200]}
+        step = {"text": re.sub(r"\s*\(\s*[a-z]+(?:_[a-z]+)+\s*\)", "", str(s["text"]))[:200]}   # no field names (outside_auto_id)
         if s.get("target") and str(s["target"]) in ids:            # only boxes that really are on this screen
             step["target"] = str(s["target"])
         if s.get("target_text"):
             step["target_text"] = str(s["target_text"])[:80]
-        url = str(s.get("url") or "")
-        if url.startswith("/") and not url.startswith("//"):
+        url = _record_url(ctx, str(s.get("url") or ""))
+        if url and re.fullmatch(r"(L-\d+|DS/[\w/]+|\d{3,6})", str(s.get("target_text") or "").strip()):
+            step.pop("target_text", None)                       # "open L-0001" with its link: a "go there" step
+        if not url and not step.get("target"):                  # "open Loading" with no link: the menu's own link
+            url = _menu_url(ctx.user, s.get("target_text") or s.get("text") or "")
+        if url and not step.get("target") and _menu_url(ctx.user, s.get("target_text") or s.get("text") or "") == url.split("?")[0]:
+            step.pop("target_text", None)                       # it names that menu: a "go there" step, nothing to light
+        if url.startswith("/") and not url.startswith("//") and _may_open(ctx.user, url):   # only screens they can open
             step["url"] = url[:200]
         clean.append(step)
+    if clean and (goal or tip):                 # the job and its tip ride on the first step
+        clean[0]["goal"] = str(goal or "")[:120]
+        clean[0]["tip"] = str(tip or "")[:200]
     return {"shown": len(clean), "why": why, "_steps": clean}
+
+
+@register("offer_choices",
+          "Show 2-4 tap-able choices under your answer when the person's next move is a choice (e.g. after "
+          "whats_on_now, or one question back). Each: label (short, their language) and ask = the WHOLE request in "
+          "their words, sent for them when they tap it (e.g. 'Open loads complete karke gate pass banana hai - "
+          "step by step guide karo'), never one word.",
+          {"type": "object", "properties": {"choices": {"type": "array", "items": {"type": "object", "properties": {
+              "label": {"type": "string"}, "ask": {"type": "string"}}, "required": ["label"]}}},
+           "required": ["choices"]}, ui=True)
+def offer_choices(ctx: Context, choices=None):
+    out = [{"label": str(c["label"])[:60], "ask": str(c.get("ask") or c["label"])[:300]}
+           for c in (choices or [])[:4] if isinstance(c, dict) and c.get("label")]
+    return {"shown": len(out), "_choices": out}
 
 
 @register("remember_fact",
@@ -548,3 +614,75 @@ def show_steps(ctx: Context, steps=None, why=None):
 def remember_fact(ctx: Context, fact=None):
     fact = (fact or "").strip()[:300]
     return {"pending": bool(fact), "note": "asked the person to confirm", "_fact": fact or None}
+
+
+# ----------------------------------------------------------------------------- "ab kya karu": the day's work, now
+PHASES = ((11, "start of the day"), (17, "during the day"), (24, "end of the day"))
+
+
+@register("whats_on_now",
+          "The work waiting right now in the person's depots, with the time of day: invoices without labels, labels "
+          "not confirmed, open loads (who, vehicle, cartons, since when), gate passes not gone out, gone out without "
+          "LR, exceptions / missing rates, deliveries pending, approvals waiting for this person - plus suggested next "
+          "jobs in order for this time of day (only screens this person can open). Counts and names only, no money. "
+          "Use it for 'ab kya karu', 'what next', 'kya baaki hai', or a vague question on a screen with nothing wrong.",
+          {"type": "object", "properties": {}})
+def whats_on_now(ctx: Context):
+    from app.services.dashboard import ops_dashboard_data
+    from app.services.utils import local_now
+    from app.models import InvoiceOverride
+    from app.models.invoice import OverrideStatus
+    db, user = ctx.db, ctx.user
+    now = getattr(ctx, "now", None) or local_now()
+    phase = next(p for h, p in PHASES if now.hour < h)
+    k = ops_dashboard_data(db, user)["kpi"]
+    scoped = lambda stmt: apply_invoice_scope(stmt, user)  # noqa: E731
+    no_labels = int(db.scalar(select(func.count()).select_from(scoped(select(Invoice.id).where(
+        Invoice.status.in_([S.PENDING, S.VERIFIED]),
+        ~select(DispatchCase.id).where(DispatchCase.invoice_id == Invoice.id,
+                                       DispatchCase.status != CaseStatus.VOID).exists())).subquery())) or 0)
+    not_confirmed = int(db.scalar(select(func.count()).select_from(scoped(
+        select(DispatchCase.id).join(Invoice, DispatchCase.invoice_id == Invoice.id)
+        .where(DispatchCase.status == CaseStatus.LABEL_PENDING)).subquery())) or 0)
+    cfa_ids = [c.id for c in visible_cfas(db, user, active_only=False)]
+    people = _people(db)
+    loads = []
+    for lo in db.scalars(select(Loading).where(Loading.cfa_id.in_(cfa_ids), Loading.status == Loading.OPEN)
+                         .order_by(Loading.id).limit(8)):
+        n = db.scalar(select(func.count()).where(DispatchCase.loading_id == lo.id)) or 0
+        loads.append({"load": lo.number, "vehicle": lo.vehicle_no, "cartons": int(n),
+                      "started_by": lo.created_by.full_name if lo.created_by else None,
+                      "since": to_local(lo.created_at).isoformat(timespec="minutes")})
+    waiting_gate = [{"gatepass": s.dispatch_no, "vehicle": s.vehicle_no,
+                     "made": to_local(s.generated_at).isoformat(timespec="minutes") if s.generated_at else None}
+                    for s in db.scalars(apply_slip_scope(select(DispatchSlip), user).where(
+                        DispatchSlip.is_void.is_(False), DispatchSlip.gate_out_at.is_(None))
+                        .order_by(DispatchSlip.id).limit(6))]
+    approvals = 0
+    if user.can("override.approve"):
+        approvals += int(db.scalar(select(func.count()).select_from(scoped(
+            select(InvoiceOverride.id).join(Invoice, InvoiceOverride.invoice_id == Invoice.id)
+            .where(InvoiceOverride.status == OverrideStatus.PENDING)).subquery())) or 0)
+    if user.can("rate.approve"):
+        approvals += int(db.scalar(select(func.count()).where(TransporterRate.status == RateStatus.PENDING_APPROVAL)) or 0)
+    work = {"invoices_without_labels": no_labels, "labels_not_confirmed": not_confirmed, "open_loads": loads,
+            "gatepasses_not_gone_out": {"count": k["at_gate"], "oldest": waiting_gate},
+            "gone_out_without_lr": k["lr_pending"], "exceptions": k["exceptions"], "rate_missing": k["rate_missing"],
+            "deliveries_pending": k["deliveries_pending"], "dispatched_today": k["dispatched_today"],
+            "approvals_waiting_for_you": approvals}
+    # the jobs, in the order that makes sense for this time of the day
+    jobs = {"labels": (no_labels + not_confirmed, "Print / confirm case labels", "/labels-desk"),
+            "loads": (len(loads), "Finish the open loads and make their gate pass", "/loadings"),
+            "gate": (k["at_gate"], "Gate passes made but not gone out", "/gatepass"),
+            "exceptions": (k["exceptions"] + k["rate_missing"], "Resolve exceptions / missing rates", "/exceptions"),
+            "lr": (k["lr_pending"], "Enter LR numbers", "/gatepass/lr-pending"),
+            "approvals": (approvals, "Approvals waiting for you", "/approvals"),
+            "deliveries": (k["deliveries_pending"], "Record deliveries", "/deliveries"),
+            "import": (1, "Import today's invoices from the ERP", "/imports")}
+    order = {"start of the day": ["loads", "gate", "import", "labels", "approvals", "exceptions", "lr", "deliveries"],
+             "during the day": ["loads", "labels", "gate", "exceptions", "approvals", "lr", "import", "deliveries"],
+             "end of the day": ["exceptions", "gate", "loads", "lr", "approvals", "deliveries", "labels"]}[phase]
+    suggest = [{"job": jobs[j][1], "count": jobs[j][0] if j != "import" else None, "url": jobs[j][2]}
+               for j in order if jobs[j][0] and _may_open(user, jobs[j][2])][:4]
+    return {"now": now.strftime("%A %H:%M"), "part_of_day": phase, "work": work, "suggested_next": suggest,
+            "_sources": [{"label": "Dashboard", "url": "/"}]}

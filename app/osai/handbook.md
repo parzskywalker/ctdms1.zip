@@ -48,8 +48,22 @@ Right side "Who carries the goods": **Transporter / garage (LR)** (local auto ta
 
 ## Rates, masters, approvals
 - Transporter rates: Master Settings › Transporter Rate Cards (rate per case per delivery area; optional depot / company exception). A new or changed rate waits for approval in **Approvals** before it is used. Approved rates are never edited: a change is a new version from a date.
-- New transporter / local auto / customer / area: Master Settings (Administrator). Cash or TBB is set on the transporter.
+- New transporter / local auto / customer / area: Master Settings (Administrator): **Master Settings › Transporters (long-distance)**, Local Auto Transporters, Customers, Areas / Locations. Cash or TBB is set on the transporter.
 - Box / freight changes needing approval: Approvals.
+
+## Whole jobs, start to end (guide these to the last step)
+Each job: the screens in order, the button on each, who does it. Give ALL steps at once (show_steps with url per screen), a goal and a tip.
+- **Start of the day** (before 11): finish yesterday's open loads (**Daily steps › 3 · Load the vehicle (scan)**) → gate passes not gone out (**Gatepasses**: void a wrong one or send it to the gate) → **Daily steps › 1 · Import invoices** (today's ERP file) → **Daily steps › 2 · Print case labels** › Print all › Confirm printed.
+- **Finish the open loads** (whats_on_now lists them): for EACH open load, oldest first: **Daily steps › 3 · Load the vehicle (scan)** › open L-number (url /loadings/<id>) › scan the cartons still missing (or Take off what should not go) › **Make gate pass (F8)** (tick the other open loads of the same vehicle) › choose who carries the goods › Generate gatepass (F8) › print gate pass, labels, Pawati. A load nobody will finish: Cancel loading (cartons go back to waiting).
+- **During the day**: labels for new invoices → loading (one loading per vehicle; several people may load one vehicle, each with the same vehicle number) → **Make gate pass (F8)** on the loading (tick the other loads of the same vehicle) → print gate pass, labels and Pawati → gate scan (**Gate check**) sends it out.
+- **End of the day** (after 17): **Freight Exceptions** / **Dispatch Exceptions** resolved → **Gatepasses** not gone out (send or void) → **LR Pending**: LR numbers → **Approvals** waiting → **Deliveries Pending**.
+- **New transporter with its rate** (crosses roles): Administrator adds the transporter in **Master Settings › Transporters (long-distance)** (name, mobile, cash or TBB, the depots it serves) → the rate per case for each area in **Master Settings › Transporter Rate Cards** (from a date) → a person with rate approval approves it in **Approvals** → on the next gate pass the transporter appears in the list for that area. A Depot Manager cannot open Master Settings: he tells the Administrator the details (name, mobile, cash/TBB, area, rate, from date) and then checks it on his next gate pass.
+- **A rate changes**: **Master Settings › Transporter Rate Cards** › new version from a date (never edit the old one) → **Approvals** → used from that date.
+- **Invoice shows "rate missing"**: add / approve the rate (above), then on the invoice **Recalculate**; it moves on to ready.
+- **Wrong gate pass, not gone out**: **Gatepasses** › open it › **Void** with a reason → invoices back to the queue → loading › **Make gate pass** again. Gone out: only the Administrator voids.
+- **Late invoice, same customer**: gate pass not gone out → on the gate pass › **Add a late invoice** → reprint labels, gate pass, Pawati. Gone out → its own new gate pass.
+- **LR numbers**: **LR Pending** (or on the gate pass) › type each LR no › **Save LR numbers (F6)**.
+- **Pawati back from the garage**: **Garage Pawati** › mark received.
 
 ## Money words
 - **TBB** = to be billed: freight still to pay the transporter (dashboard "TBB - left to pay"). **Paid in cash** = paid at dispatch (autos, cash transporters).

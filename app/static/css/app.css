@@ -713,7 +713,10 @@ body.osai-open .osai-btn { display: none; }
 .osai-fb .btn, .osai-fact .btn { padding: 0 6px; min-height: 0; }
 .osai-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px; background: var(--osai-hl);
   color: var(--osai-ink); font-weight: 600; font-size: 13px; }
-.osai-steps span { flex: 1 1 100%; }
+.osai-steps span, .osai-steps b { flex: 1 1 100%; }
+.osai-ch { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.osai-chip { border: 1px solid var(--brand); color: var(--brand); background: #fff; border-radius: 14px; }
+.osai-chip.on, .osai-chip:hover { background: var(--brand); color: #fff; }
 .osai-ask { border-top: 1px solid var(--line); padding: 10px 16px 14px; }
 .osai-ask textarea { width: 100%; resize: vertical; min-height: 52px; }
 .osai-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }

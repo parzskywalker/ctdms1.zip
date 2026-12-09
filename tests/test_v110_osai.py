@@ -144,12 +144,14 @@ def test_ai_trouble_and_unknown_tools_never_break_the_answer(web, db, osai_on):
     assert "AMOUNT_99" not in r["answer"] and "(?)" in r["answer"]
 
 
-def test_steps_only_point_at_boxes_on_the_screen():
-    res = REGISTRY["show_steps"].fn(Context(db=None, user=None, screen=GREY_SCREEN),
+def test_steps_only_point_at_boxes_on_the_screen(db):
+    res = REGISTRY["show_steps"].fn(Context(db=db, user=_u(db, "cfa.raipur"), screen=GREY_SCREEN),
                                     steps=[{"text": "a", "target": "e3"}, {"text": "b", "target": "e999"},
-                                           {"text": "c", "url": "https://evil.example"}, {"text": "d", "url": "/loadings"}])
+                                           {"text": "c", "url": "https://evil.example"}, {"text": "d", "url": "/loadings"},
+                                           {"text": "e", "url": "/rate-cards"}])
     s = res["_steps"]
     assert s[0]["target"] == "e3" and "target" not in s[1] and "url" not in s[2] and s[3]["url"] == "/loadings"
+    assert "url" not in s[4]                         # a Depot Manager is never sent to a screen his login cannot open
 
 
 def test_writing_tools_can_never_be_auto():
@@ -227,3 +229,36 @@ def test_a_box_named_in_the_answer_lights_up_even_if_the_ai_forgot(web, db, osai
     agent._test_provider = FakeProvider(script=[{"text": "**LR no** mein likho, phir **Save LR numbers** dabao. **Reports** bhi dekho."}])
     r = _ask(web("cfa.raipur"), "LR number kaha dale", screen)
     assert [s["target"] for s in r["steps"]] == ["e13", "e6"]          # only boxes really on this screen, in order
+
+
+def test_steps_written_as_text_are_lit_up_and_never_shown(web, db, osai_on):
+    screen = {"path": "/loadings/1/make", "fields": [{"id": "e37", "label": "Local auto"}]}
+    raw = 'Local auto chhoot gaya.\n\n```json\n{"why": "x", "steps": [{"text": "Local auto chuniye", "target": "e37"}]}\n```'
+    agent._test_provider = FakeProvider(script=[{"text": raw}])
+    r = _ask(web("cfa.raipur"), "sab bhar diya fir bhi grey", screen)
+    assert r["answer"] == "Local auto chhoot gaya." and [s["target"] for s in r["steps"]] == ["e37"]
+    agent._test_provider = FakeProvider(script=[{"text": 'Local auto chuno.\n[\n  {"text": "Local auto chuniye", "target": "e37"}\n]'}])
+    r = _ask(web("cfa.raipur"), "button grey", screen)
+    assert "target" not in r["answer"] and r["steps"][0]["target"] == "e37"
+    # only **bold** names light up by themselves: a quoted 'or ...' option does not
+    steps = agent._auto_steps('ya "The number is right" tick karo, **Vehicle number** theek karo',
+                              {"fields": [{"id": "e3", "label": "Vehicle number"}, {"id": "e4", "label": "The number is right"}]})
+    assert [s["target"] for s in steps] == ["e3"]
+
+
+def test_whats_on_now_orders_the_day_and_offers_choices(web, db, osai_on):
+    from datetime import datetime
+    from app.osai.registry import Context
+    from app.services.utils import local_today
+    user = _u(db, "cfa.raipur")
+    morning = REGISTRY["whats_on_now"].fn(Context(db=db, user=user, today=local_today(), now=datetime(2026, 12, 10, 9, 30)))
+    evening = REGISTRY["whats_on_now"].fn(Context(db=db, user=user, today=local_today(), now=datetime(2026, 12, 10, 19, 0)))
+    assert morning["part_of_day"] == "start of the day" and evening["part_of_day"] == "end of the day"
+    assert "freight" not in str(morning["work"]).lower()                          # counts and names only, no money
+    assert all(not s["url"].startswith(("/rate-cards", "/masters")) for s in morning["suggested_next"])
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "offer_choices", "args": {"choices": [{"label": "Labels (4)", "ask": "labels print karne hain"},
+                                                                  {"label": "Gate pass", "ask": "gate pass banana hai"}]}}]},
+        {"text": "Subah ka kaam:"}])
+    r = _ask(web("cfa.raipur"), "ab kya karu", {"path": "/"})
+    assert [c["label"] for c in r["choices"]] == ["Labels (4)", "Gate pass"] and r["choices"][0]["ask"]

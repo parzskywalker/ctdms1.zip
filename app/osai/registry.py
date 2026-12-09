@@ -53,6 +53,7 @@ class Context:
     db: object
     user: object
     today: object = None
+    now: object = None          # India time; tests set it, else the clock
     screen: dict = field(default_factory=dict)
 
 

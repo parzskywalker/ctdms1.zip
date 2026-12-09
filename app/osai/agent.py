@@ -21,7 +21,8 @@ from app.osai.log import is_angry, questions_today, record
 from app.osai.privacy import Standins
 from app.osai.profiles import PROFILES
 from app.osai.providers import FakeProvider, GeminiProvider, ProviderError, tool_result_turn
-from app.osai.registry import Context, level_of, tools_for
+from app.osai.registry import REGISTRY, Context, level_of, tools_for
+from app.web.templating import nav_for
 from app.services import settings_service as cfg
 from app.models.base import utcnow
 from app.services.utils import local_now, local_today
@@ -68,9 +69,13 @@ def _system(db, user, st: Standins, profile) -> str:
     depots = "all depots" if user.all_cfas else ", ".join(f"{c.code} ({c.name})" for c in user.cfas) or "none"
     parts = [profile.role, "RULES:\n- " + "\n- ".join(profile.rules),
              f"NOW: {local_now():%A %d %B %Y, %H:%M} (India time). Today = {local_today().isoformat()}. "
-             f"Dates you pass to tools are YYYY-MM-DD.",
+             f"Dates you pass to tools are YYYY-MM-DD. A date said without a year ('1 jan', '5 tarikh') means the "
+             f"NEXT such date for a future change (a rate 'from 1 jan' in December = 1 January next year) and the "
+             f"LAST such date for a past question.",
              f"THE PERSON: level {level_of(user)}, CTDMS role {user.role.name}, depots: {depots}.",
              f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists.",
+             "MENUS THIS PERSON CAN OPEN (send them only here; anything else needs someone else's login): "
+             + "; ".join(f"{g} › {label} ({url})" for g, items in nav_for(user) for label, url, _i in items),
              "FACTS CONFIRMED BY THE TEAM:\n- " + ("\n- ".join(facts) if facts else "(none yet)"),
              "CTDMS HANDBOOK (screens, steps, rules):\n" + handbook()]
     return "\n\n".join(parts)
@@ -141,7 +146,8 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     tools = tools_for(user, profile.tools)
     by_name = {t.name: t for t in tools}
     ctx = Context(db=db, user=user, today=local_today(), screen=screen)
-    sources, steps, pending_fact = [], [], None
+    sources, steps, choices, pending_fact = [], [], [], None
+    day_jobs = []
     tin = tout = 0
     t0 = time.monotonic()
     text, err = "", None
@@ -173,6 +179,10 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
                 sources += res.pop("_sources", []) if isinstance(res, dict) else []
                 if isinstance(res, dict) and res.get("_steps"):
                     steps = res["_steps"]
+                if isinstance(res, dict) and res.get("_choices"):
+                    choices = res.pop("_choices")
+                if call["name"] == "whats_on_now" and isinstance(res, dict):
+                    day_jobs = res.get("suggested_next") or []
                 if isinstance(res, dict) and res.get("_fact"):
                     pending_fact = res["_fact"]
                 record(db, user, "TOOL_CALL", agent=agent, conversation_id=conv.id, ref_id=q.id, tool=call["name"],
@@ -200,6 +210,10 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
         conv.standins, conv.last_at = st.table, utcnow()
         return {"ok": False, "status": err.kind, "answer": msg, "conversation_id": conv.id, "action_id": q.id}
 
+    text, text_steps = _steps_from_text(text)
+    if text_steps and not steps:
+        steps = REGISTRY["show_steps"].fn(ctx, steps=text_steps)["_steps"]
+        flags.append("steps_from_text")
     answer, unknown = st.unmask(_clean(text))
     if unknown:
         flags.append("unknown_token")
@@ -207,18 +221,23 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
         answer = "Pata nahi - is par mere paas jawab nahi hai."
         flags.append("empty")
     steps = [{k: (st.unmask(v)[0] if isinstance(v, str) else v) for k, v in s.items()} for s in steps]
+    if not choices and day_jobs:              # it looked up the day's work but gave no buttons: give the jobs as buttons
+        choices = [{"label": j["job"] + (f" ({j['count']})" if j.get("count") else ""),
+                    "ask": "Mujhe ye karna hai: " + j["job"]} for j in day_jobs[:3]]
+        flags.append("auto_choices")
+    choices = [{k: st.unmask(v)[0] for k, v in c.items()} for c in choices]
     if not steps:
         steps = _auto_steps(answer, screen)
         if steps:
             flags.append("auto_steps")
     fact = st.unmask(pending_fact)[0] if pending_fact else None
     a = record(db, user, "ANSWER", agent=agent, conversation_id=conv.id, ref_id=q.id, screen=path, text=answer,
-               data={"sources": sources[:30], "steps": steps, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
+               data={"sources": sources[:30], "steps": steps, "choices": choices, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
                tokens_in=tin, tokens_out=tout, cost_usd=model_cfg.cost_usd(model, tin, tout), duration_ms=ms,
                flags=flags or None)
     chunks.append(_strip_images(turn))
     conv.history, conv.standins, conv.last_at = chunks[-KEEP_CHUNKS:], st.table, utcnow()
-    return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps,
+    return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps, "choices": choices,
             "fact": fact, "conversation_id": conv.id, "action_id": a.id, "model": model, "ms": ms}
 
 
@@ -226,12 +245,36 @@ CALL_TEXT = re.compile(r"<call:[^>]*>?.*$", re.S)                  # a tool call
 ELEMENT_ID = re.compile(r"\s*\(?`?\be\d{1,3}\b`?\)?(?=[\s.,:;)]|$)")   # screen ids (e12) are for show_steps only
 
 
+JSON_BLOCK = re.compile(r"```(?:json)?\s*([\[{].*?[\]}])\s*```|(\[\s*\{\s*\"text\".*?\}\s*\])", re.S)
+
+
+def _steps_from_text(text: str) -> tuple[str, list]:
+    """The model sometimes writes its show_steps call as JSON in the answer: take it out and use it as the steps."""
+    found = []
+    def take(m):
+        raw = m.group(1) or m.group(2)
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return m.group(0)
+        items = data.get("steps") if isinstance(data, dict) else data
+        if isinstance(items, list) and all(isinstance(x, dict) and x.get("text") for x in items):
+            found.extend(items)
+            return ""
+        return m.group(0)
+    return JSON_BLOCK.sub(take, text or ""), found
+
+
+LEAD_JUNK = re.compile(r"^[\u0600-\u06FF\u0750-\u077F#~`|\s]+")   # stray characters some answers start with
+
+
 def _clean(text: str) -> str:
     """Drop what the model must not show the person: tool calls written as text and screen element ids."""
-    return ELEMENT_ID.sub("", CALL_TEXT.sub("", text or "")).strip()
+    text = ELEMENT_ID.sub("", CALL_TEXT.sub("", text or "")).strip()
+    return LEAD_JUNK.sub("", text)
 
 
-NAMED = re.compile(r'\*\*([^*\n]{2,60})\*\*|"([^"\n]{2,60})"')   # **Box** or "Box" in the answer
+NAMED = re.compile(r'\*\*([^*\n]{2,60})\*\*()')                  # **Box** in the answer (quotes are often "or ...")
 KEY_HINT = re.compile(r"\s*\bF\d{1,2}\b\s*$")                     # "Save LR numbers F6" -> "Save LR numbers"
 
 

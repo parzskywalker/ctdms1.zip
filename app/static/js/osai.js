@@ -157,11 +157,13 @@
     if (r.conversation_id) { conv = r.conversation_id; store.set('conv', conv); }
     let html = esc(r.answer || '').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|\n)\s*[*-]\s+/g, '$1• ').replace(/\n/g, '<br>');
     if (r.sources && r.sources.length) html += '<div class="osai-src">Dekha: ' + r.sources.map((s) => `<a href="${esc(s.url)}">${esc(s.label)}</a>`).join(' · ') + '</div>';
+    if (r.choices && r.choices.length) html += '<div class="osai-ch">' + r.choices.map((c, i) => `<button type="button" class="btn btn-sm osai-chip" data-ch="${i}">${esc(c.label)}</button>`).join('') + '</div>';
     if (r.fact) html += `<div class="osai-fact">Yaad rakhun? “${esc(r.fact)}” <button type="button" class="btn btn-sm" data-fact="1">Haan</button> <button type="button" class="btn btn-sm btn-ghost" data-fact="0">Nahi</button></div>`;
     if (r.action_id && r.ok) html += `<div class="osai-fb">Madad mili? <button type="button" class="btn btn-sm btn-ghost" data-fb="1">👍</button><button type="button" class="btn btn-sm btn-ghost" data-fb="0">👎</button>${speakable(r.answer) ? '<button type="button" class="btn btn-sm btn-ghost" data-say="1" title="Read aloud">🔊</button>' : ''}</div>`;
     wait.innerHTML = html; wait.classList.toggle('osai-err', !r.ok);
     wait.querySelectorAll('[data-fb]').forEach((b) => b.addEventListener('click', () => feedback(r.action_id, b.dataset.fb === '1', wait)));
     wait.querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => speak(r.answer)));
+    wait.querySelectorAll('[data-ch]').forEach((b) => b.addEventListener('click', () => { const c = r.choices[+b.dataset.ch]; wait.querySelectorAll('[data-ch]').forEach((x) => { x.disabled = true; }); b.classList.add('on'); ask(c.ask || c.label); }));
     wait.querySelectorAll('[data-fact]').forEach((b) => b.addEventListener('click', () => fact(r.action_id, r.fact, b.dataset.fact === '1', wait)));
     msgs.scrollTop = msgs.scrollHeight;
     if (r.steps && r.steps.length) startSteps(r.steps);
@@ -224,28 +226,70 @@
     $$('.osai-hl').forEach((x) => x.classList.remove('osai-hl'));
     $$('.osai-badge, .osai-tip').forEach((x) => x.remove());
   }
+  let goal = '', tip = '';
+  function save(extra) { store.set('steps', at < steps.length ? {list: steps, at, goal, tip, ...(extra || {})} : null); }
+  function advance() { at += 1; save(); if (at >= steps.length) finish(); else setTimeout(() => mark(at), 250); }
+  function finish() {
+    clearMarks();
+    $('#osai-steps').hidden = false; $('#osai-go').hidden = true; $('#osai-help').hidden = true; $('#osai-next').hidden = true;
+    $('#osai-goal').hidden = !goal; $('#osai-goal').textContent = goal ? 'Kaam: ' + goal : '';
+    $('#osai-step-txt').textContent = 'Ho gaya ✔' + (tip ? '  ·  Agli baar: ' + tip : '');
+    $('#osai-clear').textContent = 'OK';
+    store.set('steps', null); steps = [];
+  }
+  function helpAsk(why) {
+    const s = steps[at] || {};
+    open(true);
+    ask(`KAAM: ${goal || s.text}. Step ${at + 1}/${steps.length}: ${s.text}. ${why} Ab kya karu?`);
+  }
   function mark(i) {
     clearMarks();
     const s = steps[i]; if (!s) { $('#osai-steps').hidden = true; store.set('steps', null); return; }
-    $('#osai-steps').hidden = false;
+    $('#osai-steps').hidden = false; $('#osai-next').hidden = false; $('#osai-help').hidden = true;
+    $('#osai-clear').textContent = 'Clear';
+    $('#osai-goal').hidden = !goal; $('#osai-goal').textContent = goal ? 'Kaam: ' + goal : '';
     $('#osai-step-txt').textContent = `Step ${i + 1}/${steps.length}: ${s.text}`;
     $('#osai-next').textContent = i + 1 < steps.length ? 'Next ▸' : 'Done ✓';
     const other = s.url && s.url.split('?')[0] !== location.pathname;
     $('#osai-go').hidden = !other;
     if (other) return;
+    if (s.url && !s.target && !s.target_text) { setTimeout(() => { if (steps[at] === s) advance(); }, 400); return; }   // "go there": arrived
+    const red = $$('.alert-error, .flash-error, .alert-danger').filter(shown).filter((x) => !x.closest('#osai'))[0];
     const el = find(s);
-    if (!el) { $('#osai-step-txt').textContent += ' (is screen par nahi dikha)'; return; }
+    if (!el || red) {                    // not what the job expected: one tap asks the helper with this screen
+      $('#osai-help').hidden = false;
+      $('#osai-help').onclick = () => helpAsk(red ? `Screen par ye message aaya: "${txt(red).slice(0, 200)}".` : 'Ye is screen par nahi mila.');
+      if (!el) { $('#osai-step-txt').textContent += ' (is screen par nahi dikha)'; return; }
+    }
+    if (!red && (el.disabled || el.getAttribute('aria-disabled') === 'true')) {   // the step's button is grey: say why, offer help
+      const why = whyOf(el) || 'button abhi grey hai';
+      $('#osai-step-txt').textContent += ` · Abhi grey: ${why}`;
+      $('#osai-help').hidden = false;
+      $('#osai-help').onclick = () => helpAsk(`"${txt(el).slice(0, 60)}" button grey hai (${why}).`);
+    }
     el.classList.add('osai-hl');
     const host = el.parentElement || el;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     host.insertAdjacentHTML('beforeend', `<span class="osai-badge">${i + 1}</span><span class="osai-tip">${esc(s.text)}</span>`);
     el.scrollIntoView({block: 'center', behavior: 'smooth'});
     if (el.matches('input, select, textarea, button, a')) setTimeout(() => { try { el.focus({preventScroll: true}); } catch (e) {} }, 350);
+    // using the lit box moves the job on by itself; a click that opens another screen shows the next step there
+    const typed = el.matches('input:not([type=submit]):not([type=button]):not([type=radio]):not([type=checkbox]), select, textarea');
+    if (typed) {                         // a search-box list (.combo) fills a hidden select: listen there too
+      const moved = () => { if (steps[at] === s) advance(); };
+      el.addEventListener('change', moved, {once: true});
+      const combo = el.closest('.combo'), real = combo && combo.querySelector('select');
+      if (real) real.addEventListener('change', moved, {once: true});
+    }
+    else el.addEventListener('click', () => {
+      if (steps[at] !== s) return;
+      at += 1; save();                                   // saved first: the click may open another screen
+      setTimeout(() => { if (steps[at - 1] === s) { at -= 1; advance(); } }, 600);   // same screen: show the next step
+    }, {once: true});
   }
-  function startSteps(list) { steps = list; at = 0; store.set('steps', {list, at, path: location.pathname}); mark(0); }
-  $('#osai-next').addEventListener('click', () => { at += 1; store.set('steps', at < steps.length ? {list: steps, at} : null); mark(at); });
-  $('#osai-clear').addEventListener('click', () => { steps = []; clearMarks(); $('#osai-steps').hidden = true; store.set('steps', null); });
-  $('#osai-go').addEventListener('click', () => { const s = steps[at]; store.set('steps', {list: steps, at, go: true}); location.href = s.url; });
+  function startSteps(list) { steps = list; at = 0; goal = (list[0] && list[0].goal) || ''; tip = (list[0] && list[0].tip) || ''; save({path: location.pathname}); mark(0); }
+  $('#osai-next').addEventListener('click', () => advance());
+  $('#osai-go').addEventListener('click', () => { const s = steps[at]; save({go: true}); location.href = s.url; });
   const pending = store.get('steps');
-  if (pending && pending.list) { steps = pending.list; at = pending.at || 0; setTimeout(() => { if (pending.go) open(true); mark(at); }, 300); }
+  if (pending && pending.list) { steps = pending.list; at = pending.at || 0; goal = pending.goal || ''; tip = pending.tip || ''; setTimeout(() => { open(true); if (at >= steps.length) finish(); else mark(at); }, 300); }   // a job is on: the guide stays open on every screen
 })();
