@@ -505,3 +505,22 @@ def test_a_missing_customer_suggests_the_same_family_first(db):
                                  today=local_today(), pick_customer=lambda t: (None, []),
                                  scope=lambda stmt: stmt)
     assert res["ask"]["customers"][0] == "TULSYAN BRANCH"                         # not other "...Pharmaceuticals"
+
+
+def test_a_number_that_matches_two_invoices_gives_buttons_and_never_crashes(web, db, osai_on):
+    from app.models import Customer, Invoice
+    from app.services.utils import fiscal_year
+    _tulsyan(db)
+    base = db.scalar(select(Invoice).where(Invoice.invoice_no == "T113/SE/545"))
+    cust = {c.code: c for c in db.scalars(select(Customer).where(Customer.code.in_(["T-AGY", "T-BR"])))}
+    for no, code in (("T777/SE/888", "T-AGY"), ("T777/SE-889,888", "T-BR")):    # its own twins: no other test cancels them
+        if not db.scalar(select(Invoice).where(Invoice.invoice_no == no)):
+            db.add(Invoice(invoice_no=no, invoice_date=base.invoice_date, fiscal_year=fiscal_year(base.invoice_date),
+                           company_id=base.company_id, cfa_id=base.cfa_id, customer_id=cust[code].id, customer_code=code,
+                           location_id=base.location_id, boxes=1, sales_value=1000, status="PENDING"))
+    db.commit()
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "prepare_invoice_fix", "args": {"invoice_numbers": ["888"], "to_customer": "Tulsyan Branch"}}]},
+        {"text": "888 ke do invoice hain - kaunsa?"}])
+    r = _ask(web("cfa.raipur"), "888 ko tulsyan branch karna hai", {"path": "/"})
+    assert r["ok"] and any("T777/SE/888" in c["label"] for c in r["choices"])        # both twins offered as buttons

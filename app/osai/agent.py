@@ -252,8 +252,8 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             day_jobs = []
     if not choices and ask_back:              # a tool needs the person to pick (customer / invoice): those are the buttons
         choices = [{"label": n, "ask": f"Sahi customer {n} hai"} for n in ask_back.get("customers") or []][:4]
-        for q in ask_back.get("invoices") or []:
-            choices += [{"label": o, "ask": f"Invoice {q.get('invoice_no')} matlab {o}"} for o in q.get("items") or []]
+        for amb in ask_back.get("invoices") or []:
+            choices += [{"label": o, "ask": f"Invoice {amb.get('invoice_no')} matlab {o}"} for o in amb.get("items") or []]
         choices = choices[:6]
         if choices:
             flags.append("auto_choices")

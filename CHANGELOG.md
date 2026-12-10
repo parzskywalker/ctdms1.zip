@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.6 - CTDMS Junior: no crash when an invoice number matches two invoices (10 Dec)
+- Found on the server test copy of live data: when a number (e.g. 545) matched two invoices, turning the choices into buttons overwrote the question's log entry and the answer crashed. Fixed; the two invoices now come back as buttons. Test added with its own twin invoices.
+
 ## 1.10.5 - CTDMS Junior fixes from the server test copy of live data (10 Dec)
 - Tried on a private copy of the live database on the server: an area name (Raipur) was being hidden as if it were a customer, because the customer "RAIPUR SURGICALS" and the transporter "Local raipur" shorten to just "Raipur" - answers came back garbled and the leak scan raised a false alarm. A short form that is only an area or depot name is no longer used; full names are still hidden.
 - When the right customer does not exist, the suggestions now start with the same family ("Tulsyan ..." -> TULSYAN BRANCH, TULSYAN GUMA) instead of any other "...Pharmaceuticals".
