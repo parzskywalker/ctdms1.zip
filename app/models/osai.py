@@ -82,7 +82,7 @@ class OsaiProposal(Base):
     __tablename__ = "osai_proposals"
 
     DRAFT, SUBMITTED, APPROVED, REJECTED, CANCELLED = "DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "CANCELLED"
-    NEW_TRANSPORTER, RATE = "NEW_TRANSPORTER", "RATE"
+    NEW_TRANSPORTER, RATE, INVOICE_FIX = "NEW_TRANSPORTER", "RATE", "INVOICE_FIX"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

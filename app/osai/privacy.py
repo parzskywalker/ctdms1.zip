@@ -46,7 +46,8 @@ PUBLIC = {
     "now", "part_of_day", "work", "invoices_without_labels", "labels_not_confirmed", "open_loads",
     "gatepasses_not_gone_out", "oldest", "gone_out_without_lr", "exceptions", "rate_missing", "deliveries_pending",
     "dispatched_today", "approvals_waiting_for_you", "suggested_next", "job", "url", "load", "since", "made",
-    "money_note", "prepared", "problems", "warnings", "proposal_id",
+    "money_note", "prepared", "problems", "warnings", "proposal_id", "choices_for_person", "invoices",
+    "duplicates_found",
 }
 SENSITIVE = {
     "customer": "CUSTOMER", "party": "CUSTOMER", "transporter": "TRANSPORTER", "garage": "TRANSPORTER",
@@ -55,6 +56,7 @@ SENSITIVE = {
     "rate_per_case": "AMOUNT", "per_case": "AMOUNT", "sales": "AMOUNT", "value": "AMOUNT", "paid": "AMOUNT",
     "tbb": "AMOUNT", "balance": "AMOUNT", "charge": "AMOUNT", "auto_charge": "AMOUNT", "usual_per_case": "AMOUNT",
     "phone": "PHONE", "mobile": "PHONE", "gstin": "GSTIN", "started_by": "PERSON",
+    "customers": "CUSTOMER",
 }
 
 
@@ -118,9 +120,41 @@ class Standins:
         self.names.sort(key=lambda x: -len(x[0]))      # longest match first
         return self
 
+    def _deva_hits(self, text: str) -> list[tuple[int, int, str, str]]:
+        """Names written in Hindi script ("तुलसियान एजेंसीज") that sound like a known name: (start, end, kind, name)."""
+        from app.osai.translit import latin, same_name, skeleton
+        hits = []
+        for run in re.finditer(r"[\u0900-\u097F]+(?:\s+[\u0900-\u097F]+)*", text or ""):
+            words = [(m.start() + run.start(), m.end() + run.start(), m.group(0))
+                     for m in re.finditer(r"[\u0900-\u097F]+", run.group(0))]
+            i = 0
+            while i < len(words):
+                found = None
+                for size in (4, 3, 2, 1):
+                    chunk = words[i:i + size]
+                    if len(chunk) < size:
+                        continue
+                    typed = " ".join(w for _a, _b, w in chunk)
+                    if size == 1 and len(skeleton(latin(typed))) < 3:
+                        continue                     # "में", "डेट": too short to be anybody's name
+                    for pat, kind, name in self.names:
+                        if len(pat.split()) == size and (size > 1 or len(pat) >= 5) and same_name(typed, pat):
+                            found = (chunk[0][0], chunk[-1][1], kind, name)
+                            break
+                    if found:
+                        break
+                if found:
+                    hits.append(found)
+                    i += size
+                else:
+                    i += 1
+        return hits
+
     def mask_text(self, text: str) -> str:
         if not text:
             return text or ""
+        for a, b, kind, name in sorted(self._deva_hits(text), reverse=True):     # Hindi-script names first
+            text = text[:a] + self.token(kind, name) + text[b:]
         out = GSTIN_RE.sub(lambda m: self.token("GSTIN", m.group(0)), text)
         out = AMOUNT_RE.sub(lambda m: self.token("AMOUNT", m.group(0)), out)
         out = PHONE_RE.sub(lambda m: self.token("PHONE", m.group(0)), out)
@@ -140,7 +174,8 @@ class Standins:
         if isinstance(value, dict):
             return self.mask_obj(value)
         if isinstance(value, list):
-            return [self.mask_value(key, v) if not isinstance(v, dict) else self.mask_obj(v) for v in value]
+            out = [self.mask_value(key, v) if not isinstance(v, dict) else self.mask_obj(v) for v in value]
+            return [v for v in out if v is not ...] if any(v is not ... for v in out) else ...
         if k in SENSITIVE:
             if value in (None, ""):
                 return value
@@ -181,6 +216,7 @@ class Standins:
         found = [name for pat, _k, name in self.names if len(pat) >= 5 and re.search(
             r"(?<![A-Z0-9])" + re.escape(pat) + r"(?![A-Z0-9])", up)]
         found += AMOUNT_RE.findall(text or "") + PHONE_RE.findall(text or "") + GSTIN_RE.findall(text or "")
+        found += [name for _a, _b, _k, name in self._deva_hits(text or "")]      # a known name left in Hindi script
         return found
 
     # ---------------------------------------------------------------- back to real values

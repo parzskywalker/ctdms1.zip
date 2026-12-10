@@ -118,7 +118,7 @@ def osai_proposal_decide(pid: int, request: Request, form=Depends(get_form), db:
     try:
         if form.get("decision") == "approve":
             p = osai_proposals.approve(db, user, pid, note)
-            msg = f"Approved: {osai_proposals.card(p)['title']} - created in CTDMS."
+            msg = f"Approved: {osai_proposals.card(p)['title']} - done in CTDMS."
         else:
             p = osai_proposals.reject(db, user, pid, note)
             msg = f"Rejected: {osai_proposals.card(p)['title']}."

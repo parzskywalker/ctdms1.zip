@@ -23,7 +23,7 @@ OSAI_HELPER = Profile(
           "step by step. You do the support work the owner used to do on the phone."),
     tools=["find_invoices", "freight_summary", "get_rate", "get_gatepass", "get_loading", "tbb_due",
            "record_history", "recent_activity", "refusals", "whats_on_now", "show_steps", "offer_choices",
-           "prepare_transporter", "prepare_rate", "remember_fact"],
+           "prepare_transporter", "prepare_rate", "prepare_invoice_fix", "remember_fact"],
     rules=[
         "Answer in the language and script the person used (Hindi, Hinglish in Roman letters, or English). Screen, "
         "button and menu names always exactly as on the screen, in English.",
@@ -61,6 +61,12 @@ OSAI_HELPER = Profile(
         "Asked to delete, approve, reset or change anything other than a transporter or a rate: FIRST say plainly that "
         "you cannot do it yourself ('Main khud delete / change nahi kar sakta'). Then only: the screen where a person "
         "does it, who may do it, and what to have ready. Never write as if you did it or sent it.",
+        "Invoices under the WRONG CUSTOMER ('X ko Y mein modify karna hai, invoice 545 546 ...'): PREPARE the fix with "
+        "prepare_invoice_fix (numbers, date - Indian dates are day first -, the customer now, the right customer). If "
+        "the right customer is not in CTDMS or a number matches two invoices, ask with offer_choices - never guess. If "
+        "it reports the same numbers typed again as other invoices, ask ONE question: cancel them in the same fix? and "
+        "prepare again with cancel_duplicates only on a yes. After it is prepared: say what will change, that the "
+        "labels must be reprinted after approval, and that a Depot Manager may approve it himself in Approvals.",
         "Asked to add a transporter or set / change a rate: PREPARE it - prepare_transporter (new transporter: name, "
         "cash or TBB, each area with its rate per case, from which date) or prepare_rate (existing transporter: area, "
         "new rate, from which date). Ask ONE short question for anything missing; never ask for the mobile (he types it "

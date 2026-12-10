@@ -49,6 +49,10 @@ def _words(s: str) -> str:
 
 def _pick(rows: list, text: str, name=lambda r: r.name):
     """Best match for what the person typed: exact name, then the name containing it, then all its words."""
+    from app.osai.translit import DEVANAGARI, same_name
+    if DEVANAGARI.search(text or ""):              # typed / spoken in Hindi script: match by sound
+        same = [r for r in rows if same_name(text, name(r))]
+        return (same[0], []) if len(same) == 1 else (None, same[:6])
     t = _words(text)
     if not t:
         return None, []
@@ -741,3 +745,33 @@ def prepare_rate(ctx: Context, transporter=None, area=None, rate_per_case=None, 
     res = pr.prepare_rate(ctx.db, ctx.user, transporter=t, area=a, rate=rate_per_case, effective_from=effective_from,
                           today=ctx.today or date.today())
     return _prepared(res, ctx)
+
+
+@register("prepare_invoice_fix",
+          "Prepare a fix for invoices entered under the WRONG CUSTOMER, for approval (e.g. 'Tulsyan Agencies ko Tulsyan "
+          "X mein modify karna hai, invoice 545 546 547 date 10/12/26'). Give the invoice numbers as typed (a part like "
+          "545 is fine), the date (YYYY-MM-DD; Indian 10/12/26 = 10 December 2026), the customer they are under now "
+          "(from_customer) and the right customer (to_customer), names in English letters. It finds the invoices, "
+          "checks the right customer exists, and finds the same numbers typed again as other invoices. "
+          "cancel_duplicates only if the person said yes to cancelling those. If it returns problems or choices, ask "
+          "the person (offer_choices) - never guess a customer.",
+          {"type": "object", "properties": {
+              "invoice_numbers": {"type": "array", "items": {"type": "string"}},
+              "invoice_date": {"type": "string"}, "from_customer": {"type": "string"},
+              "to_customer": {"type": "string"}, "reason": {"type": "string"},
+              "cancel_duplicates": {"type": "boolean"}}, "required": ["invoice_numbers", "to_customer"]},
+          min_level=MANAGER, trust="approve", writes=True)
+def prepare_invoice_fix(ctx: Context, invoice_numbers=None, invoice_date=None, from_customer=None, to_customer=None,
+                        reason=None, cancel_duplicates=False):
+    from app.osai import proposals as pr
+    res = pr.prepare_invoice_fix(ctx.db, ctx.user, numbers=invoice_numbers or [], on=invoice_date,
+                                 from_customer=from_customer, to_customer=to_customer,
+                                 cancel_duplicates=bool(cancel_duplicates), reason=reason or "Wrong customer",
+                                 today=ctx.today or date.today(), pick_customer=lambda t: _cust(ctx, t),
+                                 scope=lambda stmt: apply_invoice_scope(stmt, ctx.user))
+    out = _prepared(res, ctx)
+    if not res.get("prepared") and res.get("ask"):
+        out["choices_for_person"] = res["ask"]           # names go out as stand-ins (allow-list)
+    if res.get("prepared"):
+        out["duplicates_found"] = res.get("duplicates_found", 0)
+    return out

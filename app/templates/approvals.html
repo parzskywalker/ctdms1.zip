@@ -7,9 +7,9 @@
 {% if can('ai.approve') %}
 <div class="card flush" id="osai-drafts">
   <div class="card-head"><h2>Prepared by OSAI Helper <span class="pill-count">{{ drafts|length }}</span></h2>
-    <div class="sub">New transporters and rates the helper prepared and a person sent. Approving creates them in CTDMS for the depot shown.</div></div>
+    <div class="sub">New transporters, rates and invoice fixes the helper prepared and a person sent. Approving does them in CTDMS for the depot shown.</div></div>
   <div class="table-wrap"><table class="data">
-    <thead><tr><th>What</th><th>Rates</th><th>For depot</th><th>Checks</th><th>Sent by</th><th class="sticky-col" style="min-width:250px">Decision</th></tr></thead>
+    <thead><tr><th>What</th><th>Details</th><th>For depot</th><th>Checks</th><th>Sent by</th><th class="sticky-col" style="min-width:250px">Decision</th></tr></thead>
     <tbody>
     {% for d, c in drafts %}
       <tr><td><b>{{ c.title }}</b>{% if d.data.mobile %}<div class="small">Mobile {{ d.data.mobile }}</div>{% endif %}</td>
@@ -21,7 +21,7 @@
           <form method="post" action="/osai/proposals/{{ d.id }}/decide" class="row decision-form">
             <input type="hidden" name="csrf_token" value="{{ csrf }}">
             <input type="text" name="note" placeholder="Remarks (required to reject)" style="flex:1;min-width:110px">
-            <button class="btn btn-sm btn-ok" name="decision" value="approve" type="submit" data-confirm="Approve and create {{ c.title }} in CTDMS?">Approve</button>
+            <button class="btn btn-sm btn-ok" name="decision" value="approve" type="submit" data-confirm="Approve and do {{ c.title }} in CTDMS?">Approve</button>
             <button class="btn btn-sm btn-danger" name="decision" value="reject" type="submit" data-confirm="Reject this draft?">Reject</button>
           </form>
           {% if d.created_by_id == user.id %}<div class="small muted">Prepared for you - approving your own is recorded as such.</div>{% endif %}

@@ -394,3 +394,92 @@ def test_a_new_name_is_taken_as_typed_never_rebuilt_from_another_records_stand_i
     assert agent._as_typed("Shree CUSTOMER_5 Roadlines", q, real) == "Shree Ganesh Roadlines"
     assert agent._as_typed("CUSTOMER_5 Roadlines", q, real) == "Shree Ganesh Roadlines"
     assert agent._as_typed("Plain Name", q, real) is None
+
+
+# ----------------------------------------------------------------------------- 1.10.3: Hindi script + invoice fix
+def _tulsyan(db):
+    from app.models import CFA, Company, Customer, Invoice, Location
+    from app.services import case_service as cs
+    from app.services.utils import fiscal_year
+    rpr = db.scalar(select(CFA).where(CFA.code == "RPR"))
+    co = db.scalar(select(Company).where(Company.code == "COA"))
+    loc = db.scalar(select(Location).where(Location.name == "Raipur"))
+    custs = {}
+    for code, name in (("T-AGY", "TULSYAN AGENCIES"), ("T-BR", "TULSYAN BRANCH")):
+        c = db.scalar(select(Customer).where(Customer.code == code)) or Customer(code=code, name=name, location_id=loc.id)
+        db.add(c)
+        custs[code] = c
+    db.flush()
+    op = _u(db, "cfa.raipur")
+    d = local_today()
+    made = {}
+    for no, code in (("T113/SE/545", "T-AGY"), ("T113/SE/546", "T-AGY"), ("T113/SE-546,545", "T-BR")):
+        inv = db.scalar(select(Invoice).where(Invoice.invoice_no == no))
+        if inv is None:
+            inv = Invoice(invoice_no=no, invoice_date=d, fiscal_year=fiscal_year(d), company_id=co.id, cfa_id=rpr.id,
+                          customer_id=custs[code].id, customer_code=code, location_id=loc.id, boxes=1,
+                          sales_value=1000, status="PENDING")
+            db.add(inv)
+            db.flush()
+            cs.label_invoice(db, op, inv, 1)
+            cs.record_invoice_print(db, op, inv, result="PRINTED")
+        made[no] = inv.id
+    db.commit()
+    return made
+
+
+def test_names_in_hindi_script_become_stand_ins_and_short_words_do_not(db):
+    _tulsyan(db)
+    st = Standins().load_names(db)
+    q = "wrong entry तुलसियान एजेंसीज को तुलसियान फार्मास्यूटिकल्स में मॉडिफाई करना है डेट 10/12/26"
+    masked = st.mask_text(q)
+    assert "एजेंसीज" not in masked and "CUSTOMER_" in masked                      # the known name is hidden
+    assert "में" in masked and "डेट" in masked                                     # "in", "date" are not names
+    assert "TULSYAN AGENCIES" in st.leaks(q) and st.leaks(masked) == []           # the leak scan knows Hindi script
+    from app.osai.translit import same_name
+    assert same_name("तुलसियान एजेंसीज", "TULSYAN AGENCIES") and not same_name("तुलसियान एजेंसीज", "TULSYAN BRANCH")
+
+
+def test_the_helper_prepares_an_invoice_fix_and_approval_corrects_and_cancels(web, db, osai_on):
+    from app.models import AuditLog, DispatchCase, Invoice, OsaiProposal
+    ids = _tulsyan(db)
+    # the right customer does not exist: nothing prepared, the similar ones come back as choices
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "prepare_invoice_fix", "args": {"invoice_numbers": ["545", "546"], "invoice_date": "today",
+                                                            "from_customer": "Tulsyan Agencies",
+                                                            "to_customer": "Tulsyan Pharmaceuticals"}}]},
+        {"text": "Tulsyan Pharmaceuticals naam ka customer nahi mila - kaunsa?"}])
+    r = _ask(web("cfa.raipur"), "Tulsyan Agencies ko Tulsyan Pharmaceuticals karna hai, invoice 545 546", {"path": "/"})
+    assert r["ok"] and not r.get("proposal")
+    # the right one, with the retyped duplicate cancelled
+    agent._test_provider = FakeProvider(script=[
+        {"calls": [{"name": "prepare_invoice_fix", "args": {"invoice_numbers": ["545", "546"],
+                                                            "invoice_date": local_today().strftime("%d/%m/%y"),
+                                                            "from_customer": "Tulsyan Agencies",
+                                                            "to_customer": "Tulsyan Branch", "cancel_duplicates": True}}]},
+        {"text": "Card tayyar."}])
+    r = _ask(web("cfa.raipur"), "Tulsyan Branch mein karna hai, duplicate cancel kar do", {"path": "/"})
+    card = r["proposal"]
+    assert card["kind"] == "INVOICE_FIX" and len([l for l in card["lines"] if "→ TULSYAN BRANCH" in l]) == 2
+    assert any("CANCEL" in l and "T113/SE-546,545" in l for l in card["lines"])
+    w = web("cfa.raipur")
+    w.post(f"/osai/proposals/{card['id']}/submit", {})
+    db.expire_all()
+    assert db.get(Invoice, ids["T113/SE/545"]).customer.name == "TULSYAN AGENCIES"   # nothing changed before approval
+    w.post(f"/osai/proposals/{card['id']}/decide", {"decision": "approve"})
+    db.expire_all()
+    assert db.get(OsaiProposal, card["id"]).status == "APPROVED"
+    assert {db.get(Invoice, ids[n]).customer.name for n in ("T113/SE/545", "T113/SE/546")} == {"TULSYAN BRANCH"}
+    dup = db.get(Invoice, ids["T113/SE-546,545"])
+    assert dup.status == "CANCELLED"
+    assert all(c.status == "VOID" for c in db.scalars(select(DispatchCase).where(DispatchCase.invoice_id == dup.id)))
+    assert db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "INVOICE_CORRECTED", AuditLog.record_id == str(ids["T113/SE/545"]))) == 1
+
+
+def test_a_known_name_given_as_one_stand_in_is_used_as_it_is():
+    q = "TULSYAN AGENCIES invoices ko TULSYAN BRANCH mein modify karo"
+    real = {"CUSTOMER_1": "TULSYAN AGENCIES", "CUSTOMER_2": "TULSYAN BRANCH"}.get
+    assert agent._as_typed("CUSTOMER_2", q, real) is None                       # -> unmasked to TULSYAN BRANCH
+    assert agent._as_typed("CUSTOMER_1 Pharmaceuticals", "Tulsyan Pharmaceuticals karna hai",
+                           lambda t: "TULSYAN AGENCIES") == "Tulsyan Pharmaceuticals"

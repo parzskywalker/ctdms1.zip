@@ -19,6 +19,7 @@ from app.osai import ctdms_tools  # noqa: F401  (registers the tools)
 from app.osai import models as model_cfg
 from app.osai.log import is_angry, questions_today, record
 from app.osai.privacy import TOKEN_RE, Standins
+from app.osai.translit import DEVANAGARI, latin, same_word
 from app.osai.profiles import PROFILES
 from app.osai.providers import FakeProvider, GeminiProvider, ProviderError, tool_result_turn
 from app.osai.registry import REGISTRY, Context, level_of, tools_for
@@ -154,6 +155,7 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     renamed = {}
     proposal = None
     day_jobs = []
+    ask_back = {}
     tin = tout = 0
     t0 = time.monotonic()
     text, err = "", None
@@ -170,11 +172,13 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             for call in reply.calls:
                 tool = by_name.get(call["name"])
                 args = st.unmask_obj(call.get("args") or {})
-                if call["name"] == "prepare_transporter" and isinstance((call.get("args") or {}).get("name"), str):
-                    typed = _as_typed(call["args"]["name"], question, st.real)   # a NEW name: as he typed it
-                    if typed:
-                        renamed[call["args"]["name"]] = typed            # the answer uses the same name
-                        args["name"] = typed
+                for tool_name, arg in (("prepare_transporter", "name"), ("prepare_invoice_fix", "to_customer")):
+                    raw = (call.get("args") or {}).get(arg)
+                    if call["name"] == tool_name and isinstance(raw, str):
+                        typed = _as_typed(raw, question, st.real)        # a new / other name: as he typed it
+                        if typed:
+                            renamed[raw] = typed                         # the answer uses the same name
+                            args[arg] = typed
                 if tool is None:
                     res = {"error": f"no tool called {call['name']} for this person"}
                     status_ = "REFUSED"
@@ -196,6 +200,8 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
                     proposal = res.pop("_proposal")
                 if call["name"] == "whats_on_now" and isinstance(res, dict):
                     day_jobs = res.get("suggested_next") or []
+                if isinstance(res, dict) and isinstance(res.get("choices_for_person"), dict):
+                    ask_back = res["choices_for_person"]               # real names, for buttons on our screen
                 if isinstance(res, dict) and res.get("_fact"):
                     pending_fact = res["_fact"]
                 record(db, user, "TOOL_CALL", agent=agent, conversation_id=conv.id, ref_id=q.id, tool=call["name"],
@@ -244,6 +250,13 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             day_jobs = REGISTRY["whats_on_now"].fn(ctx).get("suggested_next") or []
         except Exception:  # noqa: BLE001 - a missing list must never break the answer
             day_jobs = []
+    if not choices and ask_back:              # a tool needs the person to pick (customer / invoice): those are the buttons
+        choices = [{"label": n, "ask": f"Sahi customer {n} hai"} for n in ask_back.get("customers") or []][:4]
+        for q in ask_back.get("invoices") or []:
+            choices += [{"label": o, "ask": f"Invoice {q.get('invoice_no')} matlab {o}"} for o in q.get("items") or []]
+        choices = choices[:6]
+        if choices:
+            flags.append("auto_choices")
     if not choices and day_jobs:              # it looked up the day's work but gave no buttons: give the jobs as buttons
         choices = [{"label": j["job"] + (f" ({j['count']})" if j.get("count") else ""),
                     "ask": "Mujhe ye karna hai: " + j["job"]} for j in day_jobs[:3]]
@@ -295,8 +308,8 @@ def _as_typed(name_with_tokens: str, question: str, real=lambda t: None) -> str 
     """A new name the AI wrote with stand-ins in it ('Shree CUSTOMER_5 Roadlines' because 'Ganesh' is part of a
     customer's name) is taken back from the person's own words, so another record's full name never slips in.
     A stand-in is replaced by the typed words just before / after the plain words that are part of that record."""
-    if not TOKEN_RE.search(name_with_tokens or ""):
-        return None
+    if not TOKEN_RE.search(name_with_tokens or "") or TOKEN_RE.fullmatch((name_with_tokens or "").strip()):
+        return None                                  # no stand-in, or exactly one known name: use it as it is
     words = re.findall(r"\S+", question or "")
     low = [w.lower().strip(",.") for w in words]
     pieces = re.split(r"(\b(?:CUSTOMER|TRANSPORTER|PRINCIPAL|AUTO|PERSON|AMOUNT|PHONE|GSTIN)_\d+\b)", name_with_tokens)
@@ -308,13 +321,15 @@ def _as_typed(name_with_tokens: str, question: str, real=lambda t: None) -> str 
             if TOKEN_RE.fullmatch(piece.strip()):
                 inside = {x.lower() for x in re.findall(r"\w+", real(piece.strip()) or "")}
                 took = 0
-                while i < len(words) and took < 4 and low[i] in inside:
+                while i < len(words) and took < 4 and (low[i] in inside or (DEVANAGARI.search(low[i]) and any(
+                        same_word(latin(low[i]), x) for x in inside))):
                     out.append(words[i].strip(",."))
                     i, took = i + 1, took + 1
                 ok = ok and took > 0
             else:
                 for w in piece.split():
-                    if i < len(words) and low[i] == w.lower().strip(",."):
+                    if i < len(words) and (low[i] == w.lower().strip(",.") or (
+                            DEVANAGARI.search(low[i]) and same_word(latin(low[i]), w.strip(",.")))):
                         out.append(words[i].strip(",."))
                         i += 1
                     else:

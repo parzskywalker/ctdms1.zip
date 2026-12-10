@@ -137,6 +137,7 @@ def prepare_new_transporter(db: Session, user: User, *, name: str, payment: str,
         warns.append("Similar names already in CTDMS: " + ", ".join(same) + " - is it one of these?")
     if problems:
         return {"prepared": False, "problems": problems, "warnings": warns}
+    _supersede(db, user, OsaiProposal.NEW_TRANSPORTER)
     p = OsaiProposal(created_by_id=user.id, cfa_id=depot_of(user), kind=OsaiProposal.NEW_TRANSPORTER,
                      status=OsaiProposal.DRAFT, data={"name": name, "payment_mode": pay, "rates": rows},
                      warnings=warns, action_id=action_id)
@@ -168,6 +169,7 @@ def prepare_rate(db: Session, user: User, *, transporter: Transporter, area: Loc
         warns.append(f"₹{value} per case is far from the current ₹{cur.rate_per_case}.{hint}")
     elif not cur.found and _far(value, usual_rate(db, area.id, today)):
         warns.append(f"₹{value} per case is far from the usual ₹{usual_rate(db, area.id, today)} for {area.name}.")
+    _supersede(db, user, OsaiProposal.RATE)
     p = OsaiProposal(created_by_id=user.id, cfa_id=cfa_id, kind=OsaiProposal.RATE, status=OsaiProposal.DRAFT,
                      data={"transporter_id": transporter.id, "name": transporter.name,
                            "rates": [{"location_id": area.id, "area": area.name, "rate": str(value),
@@ -179,9 +181,120 @@ def prepare_rate(db: Session, user: User, *, transporter: Transporter, area: Loc
     return {"prepared": True, "proposal": p}
 
 
+# ----------------------------------------------------------------------------- 1.10.3: wrong customer on invoices
+def _digits(no: str) -> set[str]:
+    """The numbers inside an invoice number ('113/26/SE-546,545' -> {'113', '26', '546', '545'})."""
+    return set(re.findall(r"\d+", no or ""))
+
+
+def _day(value, today: date) -> date | None:
+    """YYYY-MM-DD, or Indian day-first 10/12/26, 10-12-2026."""
+    t = str(value or "").strip()
+    if not t:
+        return None
+    try:
+        return date.fromisoformat(t[:10])
+    except ValueError:
+        pass
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})", t)
+    if not m:
+        return None
+    d_, m_, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return date(y + 2000 if y < 100 else y, m_, d_)
+    except ValueError:
+        return None
+
+
+def prepare_invoice_fix(db: Session, user: User, *, numbers: list, on, from_customer, to_customer, cancel_duplicates,
+                        reason: str, today: date, pick_customer, scope) -> dict:
+    """Find the invoices (his depot, that date, not cancelled), the right customer, and the same numbers typed again
+    under another customer. Nothing changes here; problems stop the draft, choices go back to the person."""
+    from app.models import Customer, Invoice, InvoiceStatus
+    day = _day(on, today)
+    problems, warns, ask = [], [], {}
+    to, cands = pick_customer(to_customer or "")
+    if to is None:                                   # similar names by sound (works for Hindi script too)
+        from app.osai.translit import latin, same_word
+        words = [w for w in re.findall(r"\w+", latin(to_customer or "").lower()) if len(w) > 3]
+        from app.osai.translit import same_name
+        similar = [c.name for c in db.scalars(select(Customer).where(Customer.merged_into_id.is_(None)))
+                   if any(same_word(w, cw) for w in words for cw in c.name.split())
+                   and not (from_customer and (same_name(from_customer, c.name)
+                                                or from_customer.strip().lower() == c.name.lower()))][:6]
+        problems.append(f"No customer '{to_customer}' in CTDMS" if not cands else f"More than one customer matches '{to_customer}'")
+        ask["customers"] = [c.name for c in cands] or similar
+    base = scope(select(Invoice).where(Invoice.status != InvoiceStatus.CANCELLED))
+    if day:
+        base = base.where(Invoice.invoice_date == day)
+    pool = list(db.scalars(base))
+    frm = (from_customer or "").strip().lower()
+    found, unclear = [], {}
+    for n in [str(x).strip() for x in (numbers or [])][:30]:
+        key = re.sub(r"\D", "", n) or n
+        hits = [i for i in pool if key in _digits(i.invoice_no) or i.invoice_no == n]
+        if frm and len(hits) > 1:                      # the customer they are under now picks between twins
+            from app.osai.translit import same_name
+            mine = [i for i in hits if same_name(frm, i.customer.name) or frm == i.customer.name.lower()]
+            hits = mine or hits
+        if not hits:
+            problems.append(f"No invoice {n}" + (f" on {day:%d-%m-%Y}" if day else "") + " in your depot")
+        elif len(hits) > 1:
+            unclear[n] = [f"{i.invoice_no} ({i.customer.name})" for i in hits]
+        else:
+            found.append(hits[0])
+    if unclear:
+        problems.append("Some numbers match more than one invoice - which one?")
+        ask["invoices"] = [{"invoice_no": n, "items": opts} for n, opts in unclear.items()]
+    if not day:
+        warns.append("No date given - matched on all dates; check the list")
+    if to is not None and found and all(i.customer_id == to.id for i in found):
+        problems.append(f"These invoices are already under {to.name}")
+    if problems:
+        return {"prepared": False, "problems": problems, "warnings": warns, "ask": ask}
+    dispatched = [i.invoice_no for i in found if i.status == InvoiceStatus.DISPATCHED]
+    if dispatched:
+        warns.append(f"Already gone out: {', '.join(dispatched)} - only the Administrator can approve this fix")
+    ids = {i.id for i in found}
+    keys = {re.sub(r"\D", "", str(n)) for n in numbers or []} - {""}      # the numbers the person asked about
+    dup = [i for i in pool if i.id not in ids and i.company_id in {f.company_id for f in found}
+           and _digits(i.invoice_no) & keys]
+    if dup:
+        warns.append("The same numbers were typed again as other invoices: "
+                     + ", ".join(f"{i.invoice_no} ({i.customer.name})" for i in dup)
+                     + (" - they will be CANCELLED with this fix (their labels void)" if cancel_duplicates
+                        else " - ask whether to cancel them in the same fix"))
+    _supersede(db, user, OsaiProposal.INVOICE_FIX)
+    p = OsaiProposal(created_by_id=user.id, cfa_id=found[0].cfa_id, kind=OsaiProposal.INVOICE_FIX,
+                     status=OsaiProposal.DRAFT, warnings=warns,
+                     data={"to_customer_id": to.id, "name": to.name, "reason": (reason or "").strip()[:200],
+                           "invoices": [{"id": i.id, "no": i.invoice_no, "from": i.customer.name, "status": i.status}
+                                        for i in found],
+                           "cancel": [{"id": i.id, "no": i.invoice_no, "customer": i.customer.name}
+                                      for i in dup] if cancel_duplicates else []})
+    db.add(p)
+    db.flush()
+    return {"prepared": True, "proposal": p, "duplicates_found": len(dup)}
+
+
+def _supersede(db: Session, user: User, kind: str) -> None:
+    """A new card for the same kind of job replaces this person's older unsent drafts (only one can be sent)."""
+    for old in db.scalars(select(OsaiProposal).where(OsaiProposal.created_by_id == user.id, OsaiProposal.kind == kind,
+                                                     OsaiProposal.status == OsaiProposal.DRAFT)):
+        old.status = OsaiProposal.CANCELLED
+
+
 def card(p: OsaiProposal) -> dict:
     """What the panel shows (real names: this never goes to the AI)."""
     d = p.data or {}
+    if p.kind == OsaiProposal.INVOICE_FIX:
+        inv = d.get("invoices", [])
+        title = f"Invoice fix: {len(inv)} invoice{'s' if len(inv) != 1 else ''} → {d.get('name')}"
+        lines = [f"{i['no']}: {i['from']} → {d.get('name')}" for i in inv]
+        lines += [f"CANCEL (typed again): {c['no']} ({c['customer']}) - its labels become void" for c in d.get("cancel", [])]
+        lines.append("After approval: reprint the labels of these invoices (the printed ones show the old customer).")
+        return {"id": p.id, "kind": p.kind, "status": p.status, "title": title, "lines": lines,
+                "warnings": p.warnings or [], "depot": p.cfa.name if p.cfa else "every depot", "needs_mobile": False}
     lines = [f"{r['area']}: ₹{r['rate']} per case from {date.fromisoformat(r['effective_from']):%d-%m-%Y}"
              + (f" (now ₹{r['current']})" if r.get("current") else "") for r in d.get("rates", [])]
     title = (f"New transporter: {d.get('name')} ({'cash' if d.get('payment_mode') == 'CASH' else 'TBB'})"
@@ -252,6 +365,8 @@ def approve(db: Session, user: User, pid: int, note: str | None = None) -> OsaiP
     maker = db.get(User, p.created_by_id)
     d = p.data or {}
     why = f"Prepared by OSAI Helper (draft #{p.id}) for {maker.full_name if maker else 'unknown'}"
+    if p.kind == OsaiProposal.INVOICE_FIX:
+        return _approve_invoice_fix(db, user, p, d, why, note)
     if p.kind == OsaiProposal.NEW_TRANSPORTER:
         if db.scalar(select(Transporter.id).where(func.lower(Transporter.name) == d["name"].lower())):
             raise BusinessError(f"{d['name']} was added meanwhile - reject this draft and prepare a rate instead")
@@ -295,5 +410,46 @@ def reject(db: Session, user: User, pid: int, note: str) -> OsaiProposal:
     p.status, p.decided_by_id, p.decided_at, p.decision_note = OsaiProposal.REJECTED, user.id, utcnow(), note.strip()
     audit.log(db, user, "OSAI_PROPOSAL_REJECTED", MODULE, record_type="OsaiProposal", record_id=p.id,
               ref=card(p)["title"], reason=note.strip())
+    db.flush()
+    return p
+
+
+def _approve_invoice_fix(db: Session, user: User, p: OsaiProposal, d: dict, why: str, note: str | None) -> OsaiProposal:
+    """Correct every invoice through the invoice-correction service (and cancel the chosen duplicates), all or none:
+    every check runs before anything changes."""
+    from app.models import Customer, Invoice
+    from app.services import case_service as cs
+    from app.services import correction_service as crs
+    from app.services import dispatch_service as ds
+    to = db.get(Customer, d["to_customer_id"])
+    if to is None:
+        raise BusinessError("The customer is not in CTDMS any more")
+    invs = [db.get(Invoice, i["id"]) for i in d.get("invoices", [])]
+    dups = [db.get(Invoice, c["id"]) for c in d.get("cancel", [])]
+    if any(i is None for i in invs + dups):
+        raise BusinessError("An invoice of this fix is not there any more - reject and ask the helper again")
+    blocked = [i.invoice_no for i in invs if not crs.can_correct_invoice(user, i)]
+    if blocked:
+        raise BusinessError(f"You may not correct {', '.join(blocked)} (after dispatch only the Administrator can)")
+    if dups and not user.can("dispatch.cancel"):
+        raise BusinessError("You may not cancel invoices - the duplicates need someone with cancel rights")
+    reason = (d.get("reason") or "Wrong customer") + f" - {why}" + (f" ({note})" if note else "")
+    fixed = []
+    for inv in invs:
+        if inv.customer_id != to.id:
+            crs.correct_invoice(db, user, inv, invoice_no=inv.invoice_no, customer_id=to.id, invoice_date=None,
+                                reason=reason)
+            fixed.append(inv.id)
+    cancelled = []
+    for inv in dups:
+        if inv.status != "CANCELLED":
+            ds.cancel(db, user, inv, f"Typed again by mistake - {why}")
+            cs.void_for_invoice(db, None, inv.id)          # its printed labels can no longer be loaded
+            cancelled.append(inv.id)
+    p.status, p.decided_by_id, p.decided_at = OsaiProposal.APPROVED, user.id, utcnow()
+    p.decision_note, p.result = (note or "").strip() or None, {"fixed": fixed, "cancelled": cancelled}
+    audit.log(db, user, "OSAI_PROPOSAL_APPROVED", MODULE, record_type="OsaiProposal", record_id=p.id,
+              ref=card(p)["title"], reason=note,
+              details={"self_approved": user.id == p.created_by_id, "fixed": fixed, "cancelled": cancelled})
     db.flush()
     return p
