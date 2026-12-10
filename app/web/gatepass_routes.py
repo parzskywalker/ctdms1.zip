@@ -174,6 +174,24 @@ def new_gatepass(request: Request, db: Session = Depends(get_db), user: User = D
     return _builder(request, db, user, ids=_with_club_mates(db, [i for i in ids if i]))
 
 
+@router.get("/gatepass/open-loads")
+def open_loads(request: Request, db: Session = Depends(get_db), user: User = Depends(require("dispatch.operate"))):
+    """v1.10.7: the open loads of the vehicle typed on Make Gatepass (same rule as the Loading screen's tick boxes:
+    one depot, not saved as a plan), so they can be made into one gate pass from here."""
+    from app.services.utils import norm_vehicle, to_local
+    key = norm_vehicle(request.query_params.get("vehicle"))
+    if not key:
+        return JSONResponse({"loads": [], "can_make": False})
+    los = [o for o in reversed(loading_service.open_loadings(db, user))
+           if norm_vehicle(o.vehicle_no) == key and loading_service.plan_of(db, o) is None]
+    los = [o for o in los if los and o.cfa_id == los[0].cfa_id]
+    out = [{"id": o.id, "number": o.number,
+            "cartons": sum(r["scanned"] for r in loading_service.summary(db, o)),
+            "started_by": (o.created_by.full_name or o.created_by.username) if o.created_by else "",
+            "started": to_local(o.created_at).strftime("%d %b %H:%M")} for o in los]
+    return JSONResponse({"loads": out, "can_make": user.can("load.plan")})
+
+
 @router.post("/gatepass/prepare")
 def prepare(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
             user: User = Depends(require("dispatch.operate"))):

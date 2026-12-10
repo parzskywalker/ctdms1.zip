@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.7 - Make Gatepass knows the vehicle's open loads (10 Dec)
+- Dispatch desk > Make Gatepass: type the Vehicle no and, if that vehicle has open loads, a notice lists them (L-number, cartons, who started) with a "Make from these loads" button that opens the gate pass from all of them, exactly like Make gate pass (F8) on the Loading screen. New JSON endpoint /gatepass/open-loads (depot-scoped).
+- CTDMS Junior's handbook now describes both ways to join loads on one gate pass; screen ids written in bold ("**e41**") are also removed from its answers.
+
 ## 1.10.6 - CTDMS Junior: no crash when an invoice number matches two invoices (10 Dec)
 - Found on the server test copy of live data: when a number (e.g. 545) matched two invoices, turning the choices into buttons overwrote the question's log entry and the answer crashed. Fixed; the two invoices now come back as buttons. Test added with its own twin invoices.
 

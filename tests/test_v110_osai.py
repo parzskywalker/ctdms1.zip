@@ -213,6 +213,7 @@ def test_bank_fixes_loop_summary_clean_answer_and_gone_out_by_dispatch_day(web, 
     assert agent._clean("Vehicle no (`e39`) bhara hai, ab e37 chuno. <call:default_api:show_steps{steps:[]}") \
         == "Vehicle no bhara hai, ab chuno."
     assert agent._clean("Invoice e-way bill e2e") == "Invoice e-way bill e2e"
+    assert agent._clean("Vehicle no box (**e41**) mein") == "Vehicle no box mein"
     # "what went" with no basis is counted on the dispatch day
     from app.osai.ctdms_tools import find_invoices
     from app.osai.registry import Context

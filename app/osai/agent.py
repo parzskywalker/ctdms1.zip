@@ -278,7 +278,7 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
 
 
 CALL_TEXT = re.compile(r"<call:[^>]*>?.*$", re.S)                  # a tool call the model wrote as text
-ELEMENT_ID = re.compile(r"\s*\(?`?\be\d{1,3}\b`?\)?(?=[\s.,:;)]|$)")   # screen ids (e12) are for show_steps only
+ELEMENT_ID = re.compile(r"\s*\(?\*{0,2}`?\be\d{1,3}\b`?\*{0,2}\)?(?=[\s.,:;)]|$)")   # screen ids (e12) are for show_steps only
 
 
 JSON_BLOCK = re.compile(r"```(?:json)?\s*([\[{].*?[\]}])\s*```|(\[\s*\{\s*\"text\".*?\}\s*\])", re.S)

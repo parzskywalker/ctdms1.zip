@@ -116,7 +116,8 @@
           <div class="field-hint">However many invoices or boxes are on this trip, the auto is paid this amount once. It is shared over the invoices by boxes only for the MIS.</div></div>
         <div id="gp-box-hint" class="field-hint"></div>
       </div>
-      <div style="margin-top:8px"><label for="gp-veh">Vehicle no</label><input type="text" name="vehicle_no" id="gp-veh" value="{{ form.get('vehicle_no') or '' }}" maxlength="20" style="text-transform:uppercase"></div>
+      <div style="margin-top:8px"><label for="gp-veh">Vehicle no</label><input type="text" name="vehicle_no" id="gp-veh" value="{{ form.get('vehicle_no') or '' }}" maxlength="20" style="text-transform:uppercase">
+        <div id="gp-loads" class="alert alert-info" hidden style="margin-top:6px"></div></div>
       <div class="row">
         <div style="flex:1"><label>Dispatch date</label><input type="date" name="dispatch_date" value="{{ form.get('dispatch_date') or today.isoformat() }}" max="{{ today.isoformat() }}"></div>
         <div style="width:110px"><label>Time</label><input type="time" name="dispatch_time" value="{{ form.get('dispatch_time') or '' }}"></div>
@@ -486,6 +487,33 @@
   $$('input[name=mode], input[name=pickup_mode], input[name=auto_method]').forEach((r) => r.addEventListener('change', () => { $('#gp-paid-edited').value = '0'; recalc(); }));
   $('#gp-trip').addEventListener('input', () => { tripTouched = true; $('#gp-paid-edited').value = '0'; recalc(); });
   $('#gp-veh').addEventListener('input', () => { vehTouched = true; });
+  // v1.10.7: open loads of the typed vehicle -> make the gate pass from them (as on the Loading screen)
+  let loadsSeq = 0;
+  async function showLoads() {
+    const box = $('#gp-loads'), v = $('#gp-veh').value.trim(), seq = ++loadsSeq;
+    box.hidden = true;
+    if (!v || $('input[name=loading_id]')) return;  // already built from loads
+    let d;
+    try { d = await (await fetch('/gatepass/open-loads?vehicle=' + encodeURIComponent(v), {headers: {'Accept': 'application/json'}})).json(); } catch (e) { return; }
+    if (seq !== loadsSeq || !d.loads || !d.loads.length) return;
+    box.textContent = 'This vehicle has open loads: ' + d.loads.map((l) => l.number + ' (' + l.cartons + ' carton' + (l.cartons === 1 ? '' : 's') + ', ' + l.started_by + ' ' + l.started + ')').join(', ');
+    if (d.can_make) {
+      box.append(' - make the gate pass from them. ');
+      if (lines.size) box.append('Invoices added here are not kept. ');
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm'; b.textContent = 'Make from these loads';
+      b.addEventListener('click', () => {
+        const f = document.createElement('form'); f.method = 'post'; f.action = '/loadings/' + d.loads[0].id + '/make';
+        const add = (n, val) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = val; f.appendChild(i); };
+        add('csrf_token', csrf); d.loads.slice(1).forEach((l) => add('with', l.id));
+        document.body.appendChild(f); f.submit();
+      });
+      box.append(b);
+    }
+    box.hidden = false;
+  }
+  $('#gp-veh').addEventListener('change', showLoads);
+  $('#gp-veh').addEventListener('blur', showLoads);
+  if ($('#gp-veh').value) showLoads();
   ['#gp-tr', '#gp-auto'].forEach((s) => $(s).addEventListener('change', () => { $('#gp-paid-edited').value = '0'; if (s === '#gp-auto') { tripTouched = false; $('#gp-trip').value = ''; if (vehAuto && $('#gp-veh').value === vehAuto) { $('#gp-veh').value = ''; vehAuto = ''; } $$('input[name=auto_method]').forEach((r) => { r.checked = false; }); } recalc(); }));
   $('#gp-paid').addEventListener('input', () => { $('#gp-paid-edited').value = '1'; recalc(); });
   if ($('#gp-override')) { $('#gp-override').addEventListener('change', recalc); $('#gp-override-reason').addEventListener('input', recalc); }

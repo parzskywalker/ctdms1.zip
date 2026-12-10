@@ -1,6 +1,6 @@
 """CTDMS - Central Transportation Expense & Dispatch Management System."""
 
-__version__ = "1.10.6"
+__version__ = "1.10.7"
 RELEASE_NAME = "AI agent"  # v1.10 (AI agent): OSAI Helper
 
 
