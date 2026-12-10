@@ -192,7 +192,7 @@
     if (!r.ok) { box.querySelectorAll('button').forEach((x) => { x.disabled = false; }); return; }
     if (what === 'send' && r.can_approve) {
       msg.innerHTML = esc(r.message) + ' <a href="/approvals#osai-drafts">Approvals kholiye</a> - wahan Approve dabaiye.';
-      startSteps([{text: 'Approvals kholiye', url: '/approvals', goal: 'Helper ka card approve karna', tip: 'Menu: Approvals › Prepared by OSAI Helper'},
+      startSteps([{text: 'Approvals kholiye', url: '/approvals', goal: 'Helper ka card approve karna', tip: 'Menu: Approvals › Prepared by CTDMS Junior'},
                   {text: 'Approve dabaiye (remarks optional)', target_text: 'Approve'}]);
     }
   }

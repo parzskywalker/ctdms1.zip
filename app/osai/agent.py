@@ -56,7 +56,7 @@ def provider_for(db):
 
 def status(db, user) -> dict:
     on = bool(cfg.get(db, "osai.enabled"))
-    prov, info = provider_for(db) if on else (None, "Switched off (System Settings > OSAI agents)")
+    prov, info = provider_for(db) if on else (None, "Switched off (System Settings > CTDMS Junior (AI))")
     allowed = bool(user and user.can("ai.use"))
     return {"enabled": on and prov is not None and allowed, "switched_on": on, "allowed": allowed,
             "reason": None if prov is not None else info, "model": info if prov is not None else None,
@@ -116,14 +116,14 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     path = str(screen.get("path") or "")[:200]
     st0 = status(db, user)
     if not st0["allowed"]:
-        return {"ok": False, "status": "REFUSED", "answer": "OSAI Helper is not switched on for your login."}
+        return {"ok": False, "status": "REFUSED", "answer": "CTDMS Junior is not switched on for your login."}
     conv = _conversation(db, user, conversation_id, profile)
     flags = ["angry"] if is_angry(question) else []
     q = record(db, user, "QUESTION", agent=agent, conversation_id=conv.id, screen=path, text=question,
                flags=flags or None, data={"screen_title": screen.get("title"), "has_picture": bool(picture)})
     if not st0["enabled"]:
         record(db, user, "ERROR", agent=agent, conversation_id=conv.id, ref_id=q.id, status="OFF", text=st0["reason"])
-        return {"ok": False, "status": "OFF", "answer": f"OSAI Helper is off: {st0['reason'] or 'switched off'}.",
+        return {"ok": False, "status": "OFF", "answer": f"CTDMS Junior is off: {st0['reason'] or 'switched off'}.",
                 "conversation_id": conv.id, "action_id": q.id}
     limit = int(cfg.get(db, "osai.daily_limit_per_user") or 0)
     if limit and questions_today(db, user) > limit:

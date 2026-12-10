@@ -19,12 +19,12 @@ DEFAULTS: dict[str, tuple[str, str, str, str, str | None]] = {
                               "LR / docket number mandatory for slip generation (transporters usually give it later)", None),
     "dispatch.vehicle_mandatory": ("false", "bool", "Dispatch controls", "Vehicle number mandatory for slip generation", None),
     # v1.10 (AI agent) - OSAI Helper. The AI key is in .env (CTDMS_GEMINI_API_KEY), never here.
-    "osai.enabled": ("false", "bool", "OSAI agents", "Switch the OSAI Helper (AI agent) on for users with 'ai.use'", None),
-    "osai.model": ("gemini-flash-lite-latest", "str", "OSAI agents",
+    "osai.enabled": ("false", "bool", "CTDMS Junior (AI)", "Switch CTDMS Junior (AI agent) on for users with 'ai.use'", None),
+    "osai.model": ("gemini-flash-lite-latest", "str", "CTDMS Junior (AI)",
                    "AI model name (from models.py; the Administrator can list what the key offers on Administration > OSAI)", None),
-    "osai.send_screenshot": ("true", "bool", "OSAI agents",
+    "osai.send_screenshot": ("true", "bool", "CTDMS Junior (AI)",
                              "Send a picture of the screen (names, amounts and phones greyed out) with each question", None),
-    "osai.daily_limit_per_user": ("200", "int", "OSAI agents", "Questions per user per day (protects the free AI limit)", None),
+    "osai.daily_limit_per_user": ("200", "int", "CTDMS Junior (AI)", "Questions per user per day (protects the free AI limit)", None),
     "freight.source": ("TRANSPORTER", "choice", "Freight rates",
                        "Where the freight per case comes from: TRANSPORTER = transporter rate card (per area, applied on the "
                        "gatepass) / COMPANY = principal rate card (company + depot + location, applied at import)",

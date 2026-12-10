@@ -436,7 +436,7 @@ def test_approval_screens_only_for_approvers():
         assert client(role).get("/approvals/history").status_code == 200, role
     # v1.10.2 (owner, 10 Dec 2026): Management approves what the OSAI Helper prepared - it sees only that section
     html = client("MANAGEMENT").get("/approvals").text
-    assert "Prepared by OSAI Helper" in html and "Manual override requests" not in html
+    assert "Prepared by CTDMS Junior" in html and "Manual override requests" not in html
     assert "Transporter rate-card changes" not in html and "Freight rate changes" not in html
     m = client("MANAGEMENT")
     assert m.post("/overrides/1/decide", data={"decision": "approve"}, follow_redirects=False).status_code == 403

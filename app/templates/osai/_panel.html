@@ -1,11 +1,11 @@
 {# v1.10 (AI agent): OSAI Helper side panel. Shown only to logins with ai.use, never in Guided Training; it reveals itself
    only when the helper is switched on (/osai/status). #}
-<button type="button" id="osai-btn" class="osai-btn no-print" hidden title="OSAI Helper - ask anything about CTDMS (Alt+A)" aria-keyshortcuts="Alt+A">
-  <span class="osai-dot" aria-hidden="true"></span>OSAI <kbd class="kh">Alt+A</kbd></button>
-<aside id="osai" class="osai no-print" hidden aria-label="OSAI Helper" data-csrf="{{ csrf }}">
+<button type="button" id="osai-btn" class="osai-btn no-print" hidden title="CTDMS Junior - ask anything about CTDMS (Alt+A)" aria-keyshortcuts="Alt+A">
+  <span class="osai-dot" aria-hidden="true"><img src="/static/img/ctdms_junior.svg?v={{ app_version }}" alt=""></span>Junior <kbd class="kh">Alt+A</kbd></button>
+<aside id="osai" class="osai no-print" hidden aria-label="CTDMS Junior" data-csrf="{{ csrf }}">
   <header class="osai-head">
-    <b>OSAI Helper</b><span class="osai-sub">CTDMS ka junior · Hindi / English</span>
-    <button type="button" class="osai-x" id="osai-close" aria-label="Close OSAI Helper (Esc)" title="Close (Esc)">&times;</button>
+    <img class="osai-logo" src="/static/img/ctdms_junior.svg?v={{ app_version }}" alt=""><b>CTDMS Junior</b><span class="osai-sub">CTDMS ka junior · Hindi / English</span>
+    <button type="button" class="osai-x" id="osai-close" aria-label="Close CTDMS Junior (Esc)" title="Close (Esc)">&times;</button>
   </header>
   <div class="osai-msgs" id="osai-msgs" role="log" aria-live="polite">
     <div class="osai-m osai-bot">Namaste! Is screen par kya atka hai? Likhiye ya 🎤 dabakar boliye. Main screen khud dekh leta hoon.</div>

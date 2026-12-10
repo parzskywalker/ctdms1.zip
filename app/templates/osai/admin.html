@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-head">
-  <div><h1>OSAI agents</h1>
-    <div class="sub">v1.10 (AI agent). OSAI Helper answers questions on every screen (Alt+A), explains what is wrong and lights up the next step in yellow. Who may use it: the permission <b>ai.use</b> (Depot Manager, Management, Administrator by default).</div></div>
+  <div><h1><img class="osai-logo" src="/static/img/ctdms_junior.svg?v={{ app_version }}" alt="">CTDMS Junior (AI)</h1>
+    <div class="sub">Engine: OSAI. CTDMS Junior answers questions on every screen (Alt+A), explains what is wrong and lights up the next step in yellow. Who may use it: the permission <b>ai.use</b> (Depot Manager, Management, Administrator by default).</div></div>
   <div class="actions"><a class="btn" href="/osai/log">Action log</a></div>
 </div>
 
@@ -16,7 +16,7 @@
   </dl>
   <form method="post" action="/osai/settings" class="stack" style="margin-top:12px">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}> Switch OSAI Helper on</label>
+    <label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}> Switch CTDMS Junior on</label>
     <label class="check"><input type="checkbox" name="screenshot" value="1" {% if shot %}checked{% endif %}> Send a picture of the screen (names, amounts, phones greyed out)</label>
     <label for="osai-model">AI model</label>
     <input id="osai-model" name="model" value="{{ model }}" list="osai-models">

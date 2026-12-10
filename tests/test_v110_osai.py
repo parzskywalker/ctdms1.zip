@@ -187,7 +187,7 @@ def test_angry_questions_are_flagged_and_answered_the_same(web, db, osai_on):
 
 def test_admin_pages_and_log_visibility(web, db, osai_on):
     adm = web("admin")
-    assert "OSAI agents" in adm.get("/osai").text and "Shared memory" in adm.get("/osai").text
+    assert "CTDMS Junior" in adm.get("/osai").text and "Shared memory" in adm.get("/osai").text
     _ask(web("cfa.raipur"), "ye button kyu nahi chal raha", GREY_SCREEN)
     assert "ye button kyu nahi chal raha" in adm.get("/osai/log").text               # owner sees everybody's
     assert web("cfa.raipur").get("/osai").status_code in (302, 303, 403) or "not allowed" in web("cfa.raipur").get("/osai").text.lower()

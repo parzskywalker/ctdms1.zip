@@ -1,4 +1,4 @@
-# CTDMS handbook for OSAI Helper (v1.10)
+# CTDMS handbook for CTDMS Junior (v1.10)
 
 CTDMS = Central Transport & Dispatch Management System of Tulsyan (pharma CFA). Depot: Guma (code RPR, Raipur).
 Menu paths are written as Group › Screen, exactly as in the left menu. F-keys are shown in the bar at the bottom.
@@ -57,7 +57,7 @@ Each job: the screens in order, the button on each, who does it. Give ALL steps 
 - **Finish the open loads** (whats_on_now lists them): for EACH open load, oldest first: **Daily steps › 3 · Load the vehicle (scan)** › open L-number (url /loadings/<id>) › scan the cartons still missing (or Take off what should not go) › **Make gate pass (F8)** (tick the other open loads of the same vehicle) › choose who carries the goods › Generate gatepass (F8) › print gate pass, labels, Pawati. A load nobody will finish: Cancel loading (cartons go back to waiting).
 - **During the day**: labels for new invoices → loading (one loading per vehicle; several people may load one vehicle, each with the same vehicle number) → **Make gate pass (F8)** on the loading (tick the other loads of the same vehicle) → print gate pass, labels and Pawati → gate scan (**Gate check**) sends it out.
 - **End of the day** (after 17): **Freight Exceptions** / **Dispatch Exceptions** resolved → **Gatepasses** not gone out (send or void) → **LR Pending**: LR numbers → **Approvals** waiting → **Deliveries Pending**.
-- **New transporter with its rate** (v1.10.2): the OSAI Helper PREPARES it (prepare_transporter: name, cash or TBB, each area with its rate per case, from which date) → a card in the panel: he checks it, types the mobile and presses **Approval ke liye bhejo** → in **Approvals** (section "Prepared by OSAI Helper") a person with approval rights (Depot Manager - his own too -, Management, Administrator) presses **Approve** → CTDMS creates the transporter for his depot and its rates → on the next gate pass it appears for those areas. (The Administrator can still add one directly in **Master Settings › Transporters (long-distance)**.)
+- **New transporter with its rate** (v1.10.2): the CTDMS Junior PREPARES it (prepare_transporter: name, cash or TBB, each area with its rate per case, from which date) → a card in the panel: he checks it, types the mobile and presses **Approval ke liye bhejo** → in **Approvals** (section "Prepared by CTDMS Junior") a person with approval rights (Depot Manager - his own too -, Management, Administrator) presses **Approve** → CTDMS creates the transporter for his depot and its rates → on the next gate pass it appears for those areas. (The Administrator can still add one directly in **Master Settings › Transporters (long-distance)**.)
 - **A rate changes / first rate for an area**: the helper prepares it (prepare_rate) → card → **Approval ke liye bhejo** → **Approvals** › Approve → used from that date (old version closes the day before). Or the Administrator in **Master Settings › Transporter Rate Cards**.
 - **Invoice shows "rate missing"**: add / approve the rate (above), then on the invoice **Recalculate**; it moves on to ready.
 - **Invoices under the wrong customer** (v1.10.3): the helper PREPARES the fix (prepare_invoice_fix) → card: each invoice old → new customer, and - only if he said yes - the same numbers typed again as other invoices, to CANCEL (their labels become void) → **Approval ke liye bhejo** → **Approvals** › Approve (Depot Manager before dispatch, only the Administrator after) → reprint the labels of the corrected invoices (**Labels to Print** › Reprint with a reason). If the right customer is not in CTDMS, the Administrator adds it first (Master Settings › Customers).
@@ -71,7 +71,7 @@ Each job: the screens in order, the button on each, who does it. Give ALL steps 
 - Freight of an invoice is set when its gate pass is made (from the rate card). Reports show it by invoice date.
 
 ## Keys
-F1 help · F2 new gate pass · F3 go to a screen · F4 search · F6 take off / start loading · F7 phone camera · F8 make / generate · F9 save as plan · F10 reports · Esc back · Alt+M menu · Alt+B fold menu · / quick find · Alt+A OSAI Helper.
+F1 help · F2 new gate pass · F3 go to a screen · F4 search · F6 take off / start loading · F7 phone camera · F8 make / generate · F9 save as plan · F10 reports · Esc back · Alt+M menu · Alt+B fold menu · / quick find · Alt+A CTDMS Junior.
 
 ## Who can do what (default roles)
 Depot Manager: loads, gate passes, voids before gone out, approvals of exceptions, rates (and may approve his own rate change). Dispatch Operator: imports, labels, loading, gate passes from plans. Administrator: everything incl. masters, users, settings, void after gone out. Guard: gate check only.

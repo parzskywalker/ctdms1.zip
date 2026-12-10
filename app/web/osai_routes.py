@@ -159,7 +159,7 @@ def osai_log(request: Request, db: Session = Depends(get_db), user: User = Depen
     if qp.get("flag"):
         rows = [a for a in rows if qp.get("flag") in (a.flags or [])]
     return render(request, "osai/log.html", {
-        "title": "OSAI action log", "rows": rows[:400], "days": days, "qp": qp, "to_local": to_local,
+        "title": "CTDMS Junior log", "rows": rows[:400], "days": days, "qp": qp, "to_local": to_local,
         "kinds": ["QUESTION", "ANSWER", "TOOL_CALL", "FEEDBACK", "FACT", "ERROR", "PROPOSAL", "APPROVAL"],
         "level": level_of(user)})
 
@@ -169,7 +169,7 @@ def osai_log(request: Request, db: Session = Depends(get_db), user: User = Depen
 def osai_admin(request: Request, db: Session = Depends(get_db), user: User = Depends(require("ai.admin"))):
     s = get_settings()
     return render(request, "osai/admin.html", {
-        "title": "OSAI agents", "st": agent.status(db, user), "key_set": bool((s.gemini_api_key or "").strip()),
+        "title": "CTDMS Junior (AI)", "st": agent.status(db, user), "key_set": bool((s.gemini_api_key or "").strip()),
         "model": cfg.get(db, "osai.model") or model_cfg.DEFAULT_MODEL, "models": model_cfg.MODELS,
         "enabled": bool(cfg.get(db, "osai.enabled")), "shot": bool(cfg.get(db, "osai.send_screenshot")),
         "limit": cfg.get(db, "osai.daily_limit_per_user"), "cost": cost_table(db),
@@ -189,9 +189,9 @@ def osai_settings(request: Request, form=Depends(get_form), db: Session = Depend
     cfg.set_value(db, "osai.daily_limit_per_user", safe_int(form.get("limit"), 200, minimum=0), user.id)
     after = {k: cfg.get(db, k) for k in before}
     audit.log_changes(db, user, "SETTING_CHANGED", "OSAI", {k: (before[k], after[k]) for k in before},
-                      record_type="Setting", record_id="osai", ref="OSAI Helper")
+                      record_type="Setting", record_id="osai", ref="CTDMS Junior")
     db.commit()
-    flash(request, "OSAI settings saved.", "success")
+    flash(request, "CTDMS Junior settings saved.", "success")
     return redirect("/osai")
 
 

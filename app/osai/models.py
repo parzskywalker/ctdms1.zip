@@ -1,6 +1,6 @@
 """AI model names and prices - the ONE place to change them (System Settings > osai.model picks the active one).
 
-Names are what the Gemini key offered on 9 Dec 2026 (Administration > OSAI agents > "List models the key offers" shows
+Names are what the Gemini key offered on 9 Dec 2026 (Administration > CTDMS Junior (AI) > "List models the key offers" shows
 the current list). Prices are US$ per million tokens and only used to show what a question WOULD cost on a paid key; on
 the free key the bill is 0. None = not filled in (only tokens are shown).
 """

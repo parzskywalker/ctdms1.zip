@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.10.4 - The helper is now called CTDMS Junior (10 Dec)
+- Renamed on every screen staff see (panel, button, Approvals, admin, log, menus); new humanoid face logo (a professional with a headset); internal names unchanged.
+
 ## 1.10.3 - OSAI Helper fixes invoices under the wrong customer; names in Hindi script (10 Dec)
 - Narendra's real message ("wrong entry तुलसियान एजेंसीज को तुलसियान फार्मास्यूटिकल्स में मॉडिफाई करना है इनवॉइस नंबर 545 546 547 1406 1407 1801 डेट 10/12/26") was checked on the live app (read only) and copied onto the practice copy: the 6 QR-scanned invoices are under TULSYAN AGENCIES (its GST number is on the e-invoices), the same numbers were typed again an hour later under TULSYAN BRANCH with labels printed twice, and no customer "Tulsyan Pharmaceuticals" exists.
 - The helper now prepares an invoice fix (prepare_invoice_fix): finds the invoices of his depot on that date (Indian dates day first), never guesses a customer - if the right one is not in CTDMS it offers the similar ones as buttons -, spots the same numbers typed again as other invoices and asks whether to cancel them. The card lists every change; Approve corrects each invoice through the existing correction (Depot Manager before dispatch, Administrator after; all checked before anything changes), cancels the chosen duplicates and voids their labels, all audited; the job ends with "reprint the labels".

@@ -364,7 +364,7 @@ def approve(db: Session, user: User, pid: int, note: str | None = None) -> OsaiP
     _may_decide(db, user, p)
     maker = db.get(User, p.created_by_id)
     d = p.data or {}
-    why = f"Prepared by OSAI Helper (draft #{p.id}) for {maker.full_name if maker else 'unknown'}"
+    why = f"Prepared by CTDMS Junior (draft #{p.id}) for {maker.full_name if maker else 'unknown'}"
     if p.kind == OsaiProposal.INVOICE_FIX:
         return _approve_invoice_fix(db, user, p, d, why, note)
     if p.kind == OsaiProposal.NEW_TRANSPORTER:

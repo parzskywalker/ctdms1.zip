@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-head">
-  <div><h1>OSAI action log</h1>
+  <div><h1><img class="osai-logo" src="/static/img/ctdms_junior.svg?v={{ app_version }}" alt="">CTDMS Junior log</h1>
     <div class="sub">Every question, answer, tool used, fact and feedback - it cannot be changed or deleted. {% if level == 'OWNER' %}You see everybody's.{% elif level == 'MANAGER' %}You see your depots'.{% else %}You see your own.{% endif %}</div></div>
-  {% if can('ai.admin') %}<div class="actions"><a class="btn" href="/osai">OSAI settings</a></div>{% endif %}
+  {% if can('ai.admin') %}<div class="actions"><a class="btn" href="/osai">CTDMS Junior settings</a></div>{% endif %}
 </div>
 <form class="card filters row" method="get" style="gap:8px;margin-bottom:12px">
   <select name="kind" aria-label="Kind"><option value="">All kinds</option>{% for k in kinds %}<option {% if qp.get('kind') == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select>
