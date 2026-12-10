@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.5 - CTDMS Junior fixes from the server test copy of live data (10 Dec)
+- Tried on a private copy of the live database on the server: an area name (Raipur) was being hidden as if it were a customer, because the customer "RAIPUR SURGICALS" and the transporter "Local raipur" shorten to just "Raipur" - answers came back garbled and the leak scan raised a false alarm. A short form that is only an area or depot name is no longer used; full names are still hidden.
+- When the right customer does not exist, the suggestions now start with the same family ("Tulsyan ..." -> TULSYAN BRANCH, TULSYAN GUMA) instead of any other "...Pharmaceuticals".
+
 ## 1.10.4 - The helper is now called CTDMS Junior (10 Dec)
 - Renamed on every screen staff see (panel, button, Approvals, admin, log, menus); new humanoid face logo (a professional with a headset); internal names unchanged.
 

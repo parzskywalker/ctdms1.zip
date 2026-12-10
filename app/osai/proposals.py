@@ -218,10 +218,16 @@ def prepare_invoice_fix(db: Session, user: User, *, numbers: list, on, from_cust
         from app.osai.translit import latin, same_word
         words = [w for w in re.findall(r"\w+", latin(to_customer or "").lower()) if len(w) > 3]
         from app.osai.translit import same_name
-        similar = [c.name for c in db.scalars(select(Customer).where(Customer.merged_into_id.is_(None)))
-                   if any(same_word(w, cw) for w in words for cw in c.name.split())
-                   and not (from_customer and (same_name(from_customer, c.name)
-                                                or from_customer.strip().lower() == c.name.lower()))][:6]
+        scored = []
+        for c in db.scalars(select(Customer).where(Customer.merged_into_id.is_(None))):
+            if from_customer and (same_name(from_customer, c.name) or from_customer.strip().lower() == c.name.lower()):
+                continue                                 # the customer the invoices are under now
+            cw = c.name.split()
+            hits = sum(any(same_word(w, x) for x in cw) for w in words)
+            first = bool(words and cw and same_word(words[0], cw[0]))       # "Tulsyan ..." -> TULSYAN BRANCH first
+            if hits:
+                scored.append((-(hits + 2 * first), c.name))
+        similar = [n for _s, n in sorted(scored)][:6]
         problems.append(f"No customer '{to_customer}' in CTDMS" if not cands else f"More than one customer matches '{to_customer}'")
         ask["customers"] = [c.name for c in cands] or similar
     base = scope(select(Invoice).where(Invoice.status != InvoiceStatus.CANCELLED))

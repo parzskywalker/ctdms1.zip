@@ -483,3 +483,25 @@ def test_a_known_name_given_as_one_stand_in_is_used_as_it_is():
     assert agent._as_typed("CUSTOMER_2", q, real) is None                       # -> unmasked to TULSYAN BRANCH
     assert agent._as_typed("CUSTOMER_1 Pharmaceuticals", "Tulsyan Pharmaceuticals karna hai",
                            lambda t: "TULSYAN AGENCIES") == "Tulsyan Pharmaceuticals"
+
+
+def test_an_area_is_never_masked_as_a_name_but_the_full_name_still_is(db):
+    from app.models import Customer, Location
+    loc = db.scalar(select(Location).where(Location.name == "Raipur"))
+    if not db.scalar(select(Customer).where(Customer.code == "T-RS")):
+        db.add(Customer(code="T-RS", name="RAIPUR SURGICALS", location_id=loc.id))
+        db.commit()
+    st = Standins().load_names(db)
+    assert "Raipur" in st.mask_text("Raipur area mein kitna maal gaya")          # an area stays readable
+    assert "SURGICALS" not in st.mask_text("RAIPUR SURGICALS ka maal kab gaya")   # the customer is still hidden
+    assert st.leaks("Raipur / Local areas") == []                               # no false alarm on the area
+
+
+def test_a_missing_customer_suggests_the_same_family_first(db):
+    from app.osai import proposals as pr
+    _tulsyan(db)
+    res = pr.prepare_invoice_fix(db, _u(db, "cfa.raipur"), numbers=["545"], on=None, from_customer="TULSYAN AGENCIES",
+                                 to_customer="Tulsyan Pharmaceuticals", cancel_duplicates=False, reason="x",
+                                 today=local_today(), pick_customer=lambda t: (None, []),
+                                 scope=lambda stmt: stmt)
+    assert res["ask"]["customers"][0] == "TULSYAN BRANCH"                         # not other "...Pharmaceuticals"

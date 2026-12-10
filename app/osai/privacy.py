@@ -99,6 +99,10 @@ class Standins:
         rows += [("PRINCIPAL", c) for (c,) in db.execute(select(Company.code))]
         rows += [("AUTO", n) for (n,) in db.execute(select(OutsideAuto.name))]
         rows += [("PERSON", n) for (n,) in db.execute(select(User.full_name)) if n]
+        from app.models import CFA, Location
+        places = {_key(n) for (n,) in db.execute(select(Location.name))}          # areas and depots are not names:
+        places |= {_key(n) for (n,) in db.execute(select(CFA.name))}              # "RAIPUR SURGICALS" must not turn
+        places |= {_key(n) for (n,) in db.execute(select(CFA.city)) if n}          # the area "Raipur" into a stand-in
         firsts: dict[str, set] = {}
         for kind, name in rows:
             k = _key(name)
@@ -109,9 +113,9 @@ class Standins:
             if not core:
                 continue          # only generic words ("Administrator", "Local Auto"): not a name to hide
             for pat in {k, core}:
-                if len(pat) >= 3:
+                if len(pat) >= 3 and (pat == k or pat not in places):
                     self.names.append((pat, kind, name))
-            if words and len(words[0]) >= 4 and words[0] not in GENERIC:
+            if words and len(words[0]) >= 4 and words[0] not in GENERIC and words[0] not in places:
                 firsts.setdefault(words[0], set()).add((kind, name))
         for w, owners in firsts.items():
             if len(owners) == 1:                       # a first word that belongs to one party only
