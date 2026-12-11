@@ -136,8 +136,14 @@
   const msgs = $('#osai-msgs');
   function say(html, cls) { const d = document.createElement('div'); d.className = 'osai-m ' + cls; d.innerHTML = html; msgs.appendChild(d); msgs.scrollTop = msgs.scrollHeight; return d; }
   function speakable(t) { return 'speechSynthesis' in window && t; }
+  // voice language: 'en-IN' (English / Hinglish in Latin letters) or 'hi-IN' (Hindi script); remembered on this PC
+  function voiceLang() { try { return localStorage.getItem('osai.voiceLang') === 'hi-IN' ? 'hi-IN' : 'en-IN'; } catch (e) { return 'en-IN'; } }
   function speak(t) {
-    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); const v = speechSynthesis.getVoices().find((x) => /hi[-_]IN/i.test(x.lang)); if (v) u.voice = v; u.lang = v ? v.lang : 'hi-IN'; speechSynthesis.speak(u); } catch (e) {}
+    try {
+      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); const L = /[ऀ-ॿ]/.test(t) ? 'hi-IN' : voiceLang(), vs = speechSynthesis.getVoices();
+      const v = vs.find((x) => x.lang.replace('_', '-').toLowerCase() === L.toLowerCase()) || vs.find((x) => x.lang.toLowerCase().startsWith(L.slice(0, 2)));
+      if (v) u.voice = v; u.lang = v ? v.lang : L; speechSynthesis.speak(u);
+    } catch (e) {}
   }
 
   async function ask(q) {
@@ -206,12 +212,16 @@
 
   // ---------------------------------------------------------------- voice (Chrome)
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition, mic = $('#osai-mic');
-  if (!SR) mic.hidden = true;
+  if (!SR) { mic.hidden = true; $('#osai-lang').hidden = true; }
   else {
     let rec = null;
+    const lang = $('#osai-lang');
+    function showLang() { const hi = voiceLang() === 'hi-IN'; lang.textContent = hi ? 'हिं' : 'EN'; lang.setAttribute('aria-pressed', hi ? 'true' : 'false'); }
+    lang.addEventListener('click', () => { try { localStorage.setItem('osai.voiceLang', voiceLang() === 'hi-IN' ? 'en-IN' : 'hi-IN'); } catch (e) {} showLang(); });
+    showLang();
     mic.addEventListener('click', () => {
       if (rec) { rec.stop(); return; }
-      rec = new SR(); rec.lang = 'hi-IN'; rec.interimResults = true; rec.continuous = false;
+      rec = new SR(); rec.lang = voiceLang(); rec.interimResults = true; rec.continuous = false;
       const base = $('#osai-q').value ? $('#osai-q').value + ' ' : '';
       mic.classList.add('on'); mic.textContent = '⏺';
       rec.onresult = (ev) => { $('#osai-q').value = base + Array.from(ev.results).map((x) => x[0].transcript).join(' '); };

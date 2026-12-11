@@ -54,6 +54,14 @@ def test_levels_permission_and_off_by_default(web, db):
     assert db.scalar(select(func.count(OsaiAction.id)).where(OsaiAction.kind == "ERROR", OsaiAction.status == "OFF")) >= 1
 
 
+def test_voice_language_switch_is_in_the_panel_and_the_script_uses_it(web, db):
+    html = web("cfa.raipur").get("/").text
+    assert 'id="osai-lang"' in html and "Voice language" in html
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "osai.js").read_text(encoding="utf-8")
+    assert "osai.voiceLang" in js and "rec.lang = 'hi-IN'" not in js
+
+
 def test_action_log_cannot_be_changed_or_deleted(db):
     db.add(OsaiAction(kind="QUESTION", username="t", text="x", status="OK", agent="osai_helper"))
     db.commit()

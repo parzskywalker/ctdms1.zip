@@ -334,7 +334,7 @@ def register(request: Request, db: Session = Depends(get_db), user: User = Depen
                             .offset((page - 1) * per).limit(per)))
     lr_missing = {}
     for s in slips:
-        if s.transporter_id and not s.is_void:
+        if s.transporter_id and not s.is_void and not (s.transporter and s.transporter.no_lr):
             lr_missing[s.id] = db.scalar(select(func.count(Invoice.id)).where(
                 Invoice.dispatch_slip_id == s.id, Invoice.lr_no.is_(None), Invoice.status != S.CANCELLED)) or 0
     live = stmt.where(DispatchSlip.is_void.is_(False)).subquery()
@@ -714,7 +714,7 @@ def lr_pending(request: Request, db: Session = Depends(get_db), user: User = Dep
     tid = safe_int(request.query_params.get("transporter_id"))
     stmt = apply_invoice_scope(select(Invoice), user).where(
         Invoice.status.in_([S.SLIP_GENERATED, S.SLIP_PRINTED, S.DISPATCHED]), Invoice.lr_no.is_(None),
-        Invoice.transporter_id.isnot(None))
+        Invoice.transporter_id.isnot(None), Invoice.transporter_id.notin_(select(Transporter.id).where(Transporter.no_lr.is_(True))))
     if tid:
         stmt = stmt.where(Invoice.transporter_id == tid)
     invs = list(db.scalars(stmt.order_by(Invoice.dispatch_date, Invoice.dispatch_no).limit(1000)))

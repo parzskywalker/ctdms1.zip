@@ -64,6 +64,7 @@ Each job: the screens in order, the button on each, who does it. Give ALL steps 
 - **Invoices under the wrong customer** (v1.10.3): the helper PREPARES the fix (prepare_invoice_fix) → card: each invoice old → new customer, and - only if he said yes - the same numbers typed again as other invoices, to CANCEL (their labels become void) → **Approval ke liye bhejo** → **Approvals** › Approve (Depot Manager before dispatch, only the Administrator after) → reprint the labels of the corrected invoices (**Labels to Print** › Reprint with a reason). If the right customer is not in CTDMS, the Administrator adds it first (Master Settings › Customers).
 - **Wrong gate pass, not gone out**: **Gatepasses** › open it › **Void** with a reason → invoices back to the queue → loading › **Make gate pass** again. Gone out: only the Administrator voids.
 - **Late invoice, same customer**: gate pass not gone out → on the gate pass › **Add a late invoice** → reprint labels, gate pass, Pawati. Gone out → its own new gate pass.
+- Transporters marked "No LR" (Masters > Transporters) never appear in LR Pending; for them leave the LR empty - never type words like LOCAL or a driver's name as an LR.
 - **LR numbers**: **LR Pending** (or on the gate pass) › type each LR no › **Save LR numbers (F6)**.
 - **Pawati back from the garage**: **Garage Pawati** › mark received.
 

@@ -776,7 +776,7 @@ def rpt_gatepass(db, user, f):
     if f.cfa_id:
         stmt = stmt.where(DispatchSlip.cfa_id == f.cfa_id)
     missing = dict(db.execute(select(Invoice.dispatch_slip_id, func.count(Invoice.id)).where(
-        Invoice.lr_no.is_(None), Invoice.transporter_id.isnot(None), Invoice.status != S.CANCELLED,
+        Invoice.lr_no.is_(None), Invoice.transporter_id.isnot(None), Invoice.transporter_id.notin_(select(Transporter.id).where(Transporter.no_lr.is_(True))), Invoice.status != S.CANCELLED,
         Invoice.dispatch_slip_id.isnot(None)).group_by(Invoice.dispatch_slip_id)).all())
     rows = []
     for s in db.scalars(stmt.order_by(DispatchSlip.dispatch_date, DispatchSlip.id)):

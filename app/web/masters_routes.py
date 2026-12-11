@@ -133,6 +133,8 @@ MASTERS: dict[str, MasterDef] = {
           help="Only these depots are offered this transporter. Leave all unticked = serves every depot."),
         F("uses_lr_book", "Gives us its own LR (builty) book", "bool",
           help="For the few transporters whose LR numbers come from their own book (imported per book)"),
+        F("no_lr", "No LR - delivers without a bilty (never asked for an LR)", "bool",
+          help="Its invoices never appear in LR Pending. It stays in the normal transporter pickers."),
         F("payment_mode", "Mode of payment", "select", options="choice:TBB,CASH", required=True, list=True,
           help="TBB = to be billed (periodic bill, reconciled) · CASH = paid at dispatch, no bill expected"),
         F("direct_pickup_charge", "Direct pickup charge (extra, ₹)", "decimal",

@@ -138,7 +138,8 @@ def ops_dashboard_data(db: Session, user: User) -> dict:
         "dispatched_today": n(inv(Invoice.status == S.DISPATCHED, Invoice.dispatch_date == today)),
         "dispatched_7d": n(inv(Invoice.status == S.DISPATCHED, Invoice.dispatch_date >= today - timedelta(days=6))),
         "lr_pending": n(inv(Invoice.status.in_([S.SLIP_GENERATED, S.SLIP_PRINTED, S.DISPATCHED]),
-                            Invoice.lr_no.is_(None), Invoice.transporter_id.isnot(None))),
+                            Invoice.lr_no.is_(None), Invoice.transporter_id.isnot(None),
+                            Invoice.transporter_id.notin_(select(Transporter.id).where(Transporter.no_lr.is_(True))))),
         "deliveries_pending": n(inv(Invoice.status == S.DISPATCHED, Invoice.delivery_status.is_(None),
                                     Invoice.dispatch_slip_id.isnot(None))),
     }

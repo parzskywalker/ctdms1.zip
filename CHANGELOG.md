@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.8 - No-LR transporters + voice language switch (11 Dec)
+- Masters > Transporters "No LR" tick: its invoices never wait in LR Pending / dashboard / CTDMS Junior's LR count; it stays in the normal transporter pickers (migration 0028).
+- CTDMS Junior mic: EN / हिं switch next to the mic (English by default writes Latin letters; remembered on the PC); read-aloud follows it, Hindi-script answers read in Hindi.
+
 ## 1.10.7 - Make Gatepass knows the vehicle's open loads (10 Dec)
 - Dispatch desk > Make Gatepass: type the Vehicle no and, if that vehicle has open loads, a notice lists them (L-number, cartons, who started) with a "Make from these loads" button that opens the gate pass from all of them, exactly like Make gate pass (F8) on the Loading screen. New JSON endpoint /gatepass/open-loads (depot-scoped).
 - CTDMS Junior's handbook now describes both ways to join loads on one gate pass; screen ids written in bold ("**e41**") are also removed from its answers.

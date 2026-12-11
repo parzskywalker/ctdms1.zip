@@ -265,6 +265,8 @@ class Transporter(Base, TimestampMixin):
     notes: Mapped[str | None] = mapped_column(Text)
     # v1.7: this transporter gives us its own LR (builty) book; its LR numbers are imported per book (Phase 6)
     uses_lr_book: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # v1.10.8: delivers without an LR/bilty - its invoices never wait for an LR
+    no_lr: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # v1.7: the depots this transporter serves (none ticked = every depot); eligibility_service reads the same table
     served_depots: Mapped[list["CFA"]] = relationship(secondary=transporter_depots)
