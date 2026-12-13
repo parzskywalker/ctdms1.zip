@@ -118,7 +118,8 @@ def _people(db) -> dict:
 
 
 DATE_PROPS = {"date_from": {"type": "string", "description": "YYYY-MM-DD (from)"},
-              "date_to": {"type": "string", "description": "YYYY-MM-DD (to, inclusive)"}}
+              "date_to": {"type": "string", "description": "YYYY-MM-DD (to, inclusive). Left out = the same day as "
+                          "date_from (ONE day). For a range up to today, pass today as date_to."}}
 
 
 # ----------------------------------------------------------------------------- invoices
@@ -541,7 +542,11 @@ def _hm(dt: datetime, ref: datetime | None = None) -> str:
           "hue', 'before this were there any exceptions'. Dates default to today.",
           {"type": "object", "properties": {
               **DATE_PROPS,
-              "kind": {"type": "string", "enum": list(EXC_TYPES), "description": "only this type"},
+              "kind": {"type": "string", "enum": list(EXC_TYPES), "description":
+                       "only this type. dispatch_exception = URGENT single trips (and their reasons), carton count "
+                       "differs, transporter not allowed, short load, gate exception. gate_refused = CTDMS refused to make "
+                       "/ let out a gate pass. scan_refused = a carton scan was refused. invoice_exception = no rate, "
+                       "boxes missing, area. lr_missing = gone out without LR."},
               "invoice_no": {"type": "string"},
               "only_open": {"type": "boolean", "description": "list only cases with no fix found yet"}}})
 def exceptions(ctx: Context, date_from=None, date_to=None, kind=None, invoice_no=None, only_open=False):

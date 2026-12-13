@@ -82,7 +82,7 @@ def _system(db, user, st: Standins, profile, question: str = "", screen: dict | 
              f"never that it is not in CTDMS.)",
              f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists. A 'which / koi / "
              f"aisa koi' question with no date said = look over ALL of it (date_from {first or 'the first date'} to today), "
-             f"not only today.",
+             f"not only today: pass BOTH date_from and date_to.",
              "MENUS THIS PERSON CAN OPEN (send them only here; anything else needs someone else's login): "
              + "; ".join(f"{g} › {label} ({url})" for g, items in nav_for(user) for label, url, _i in items),
              "LANGUAGE: a QUESTION in Hindi script comes with READ AS (the same words in English letters). If READ AS is "
