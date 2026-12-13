@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from app.config import get_settings
 from app.models import Invoice, OsaiConversation, OsaiFact
 from app.osai import ctdms_tools  # noqa: F401  (registers the tools)
+from app.osai import memory
 from app.osai import models as model_cfg
 from app.osai.log import is_angry, questions_today, record
 from app.osai.privacy import TOKEN_RE, Standins
@@ -30,7 +31,8 @@ from app.services.utils import local_now, local_today
 
 HANDBOOK = Path(__file__).with_name("handbook.md")
 MAX_ROUNDS = 6
-KEEP_CHUNKS = 4            # earlier questions kept for follow-ups ("aur Gudda ka?")
+KEEP_CHUNKS = 4            # earlier questions kept for follow-ups ("aur Gudda ka?") - only question + answer + look-ups
+MAX_ROWS = 20              # a tool list longer than this reaches the AI cut (the count is kept): big lists made answers slow
 _test_provider = None      # tests put a FakeProvider with a script here
 
 
@@ -63,7 +65,7 @@ def status(db, user) -> dict:
             "level": level_of(user) if user else None, "screenshot": bool(cfg.get(db, "osai.send_screenshot"))}
 
 
-def _system(db, user, st: Standins, profile) -> str:
+def _system(db, user, st: Standins, profile, question: str = "", screen: dict | None = None, examples: list | None = None) -> str:
     facts = [st.mask_text(f.fact) for f in db.scalars(select(OsaiFact).where(
         OsaiFact.is_active.is_(True), OsaiFact.agent == profile.key).order_by(OsaiFact.id))]
     first = db.scalar(select(func.min(Invoice.invoice_date)))
@@ -81,8 +83,17 @@ def _system(db, user, st: Standins, profile) -> str:
              f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists.",
              "MENUS THIS PERSON CAN OPEN (send them only here; anything else needs someone else's login): "
              + "; ".join(f"{g} › {label} ({url})" for g, items in nav_for(user) for label, url, _i in items),
+             "LANGUAGE: a QUESTION in Hindi script comes with READ AS (the same words in English letters). If READ AS is "
+             "English words ('tel in inglish', 'biphor this'), the person is speaking ENGLISH: answer in English, Latin "
+             "letters. 'in English' / 'English mein' -> English; 'Hindi script' / 'Hindi lipi' -> Devanagari; otherwise "
+             "Hinglish in Latin letters. Never mix two scripts in one answer.",
+             "FOLLOW-UPS: 'वह सारी', 'un sab', 'inme se', 'those', 'aur Durg ka?' mean the list of your LAST answer: repeat "
+             "the same look-up (LOOKED UP in the earlier turn) with the same dates and filters, changed only as asked.",
              "FACTS CONFIRMED BY THE TEAM:\n- " + ("\n- ".join(facts) if facts else "(none yet)"),
-             "CTDMS HANDBOOK (screens, steps, rules):\n" + handbook()]
+             "CTDMS HANDBOOK (screens, steps, rules):\n" + memory.handbook_for(question, screen)]
+    ex = memory.examples_text(examples or [])
+    if ex:
+        parts.append(ex)
     return "\n\n".join(parts)
 
 
@@ -107,9 +118,28 @@ def _strip_images(turns: list) -> list:
     return out
 
 
+TOOL_WORDS = {"exceptions": "Exceptions dekh raha hoon", "refusals": "Refused scans dekh raha hoon",
+              "find_invoices": "Invoices dhoondh raha hoon", "freight_summary": "Freight jod raha hoon",
+              "get_rate": "Rate card dekh raha hoon", "get_gatepass": "Gate pass dekh raha hoon",
+              "get_loading": "Load dekh raha hoon", "tbb_due": "TBB dekh raha hoon",
+              "record_history": "History dekh raha hoon", "recent_activity": "Kaam ka record dekh raha hoon",
+              "whats_on_now": "Aaj ka kaam dekh raha hoon", "show_steps": "Screen par raasta bana raha hoon",
+              "offer_choices": "Options bana raha hoon", "remember_fact": "Note kar raha hoon"}
+
+
 def ask(db, user, question: str, screen: dict | None = None, *, picture: str | None = None, picture_text: str = "",
-        conversation_id: int | None = None, agent: str = "osai_helper") -> dict:
-    """Answer one question. Never raises for AI trouble: the reply says what happened and it is logged."""
+        conversation_id: int | None = None, agent: str = "osai_helper", progress=None) -> dict:
+    """Answer one question. Never raises for AI trouble: the reply says what happened and it is logged.
+    `progress(text)` (optional) hears each step as it happens, for the live 'Exceptions dekh raha hoon...' line."""
+    t_start = time.monotonic()
+
+    def say(words: str) -> None:
+        if progress is not None:
+            try:
+                progress({"step": words, "ms": int((time.monotonic() - t_start) * 1000)})
+            except Exception:  # noqa: BLE001 - a closed screen must never break the answer
+                pass
+
     profile = PROFILES[agent]
     question = (question or "").strip()[:2000]
     screen = screen or {}
@@ -132,22 +162,34 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
         return {"ok": False, "status": "LIMIT", "answer": "Aaj ke sawaal poore ho gaye (daily limit). Kal phir poochiye.",
                 "conversation_id": conv.id, "action_id": q.id}
 
+    say("Soch raha hoon")
     provider, model = provider_for(db)
     st = Standins(conv.standins).load_names(db, user)
     masked_q = st.mask_text(question)
+    again = memory.reasked(db, user, conv.id, memory.neutral(masked_q))   # asked again within 2 min: last answer did not help
     masked_screen = st.mask_screen(screen)
     pic_ok = bool(picture) and bool(cfg.get(db, "osai.send_screenshot"))
     pic_leaks = st.leaks(picture_text) if pic_ok else []
     if pic_leaks:
         pic_ok = False                                   # a name or amount survived the greying: no picture this time
         flags.append("picture_dropped")
-    parts = [{"text": "QUESTION: " + masked_q + "\nSCREEN: " + json.dumps(masked_screen, ensure_ascii=False)}]
+    head = "QUESTION: " + masked_q
+    if DEVANAGARI.search(masked_q):
+        head += "\nREAD AS: " + latin(masked_q)
+    if again is not None:
+        head += ("\nNOTE: the person asked nearly the same thing a moment ago - your last answer did not help. Look up "
+                 "again and answer differently: more exact, shorter, or ask one question back.")
+        flags.append("asked_again")
+    parts = [{"text": head + "\nSCREEN: " + json.dumps(masked_screen, ensure_ascii=False)}]
     if pic_ok:
         mime, _, b64 = picture.partition(";base64,")
         parts.append({"inlineData": {"mimeType": mime.replace("data:", "") or "image/jpeg", "data": b64}})
     chunks = list(conv.history or [])[-KEEP_CHUNKS:]
     turn = [{"role": "user", "parts": parts}]
-    system = _system(db, user, st, profile)
+    examples = memory.approved_examples(db, user, agent, question, screen)
+    system = _system(db, user, st, profile, question, screen, examples)
+    if examples:
+        flags.append("memory_used")
     tools = tools_for(user, profile.tools)
     by_name = {t.name: t for t in tools}
     ctx = Context(db=db, user=user, today=local_today(), screen=screen)
@@ -159,9 +201,12 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
     tin = tout = 0
     t0 = time.monotonic()
     text, err = "", None
+    rounds_ms, looked = [], []
     try:
         for _round in range(MAX_ROUNDS):
+            t_r = time.monotonic()
             reply = provider.generate(system, _flat(chunks) + turn, tools)
+            rounds_ms.append(int((time.monotonic() - t_r) * 1000))
             tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
             if reply.content:
                 turn.append(reply.content)
@@ -171,6 +216,9 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             results = []
             for call in reply.calls:
                 tool = by_name.get(call["name"])
+                say(TOOL_WORDS.get(call["name"], "Draft bana raha hoon" if call["name"].startswith("prepare") else "Dekh raha hoon"))
+                looked.append({"name": call["name"], "args": json.loads(memory.neutral(json.dumps(call.get("args") or {}, ensure_ascii=False)))})
+                t_tool = time.monotonic()
                 args = st.unmask_obj(call.get("args") or {})
                 for tool_name, arg in (("prepare_transporter", "name"), ("prepare_invoice_fix", "to_customer")):
                     raw = (call.get("args") or {}).get(arg)
@@ -205,14 +253,18 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
                 if isinstance(res, dict) and res.get("_fact"):
                     pending_fact = res["_fact"]
                 record(db, user, "TOOL_CALL", agent=agent, conversation_id=conv.id, ref_id=q.id, tool=call["name"],
-                       trust=tool.trust if tool else None, status=status_, data={"input": args, "output": _short(res)})
-                results.append((call, st.mask_obj(res) if isinstance(res, dict) else {"result": str(res)}))
+                       trust=tool.trust if tool else None, status=status_, data={"input": args, "output": _short(res)},
+                       duration_ms=int((time.monotonic() - t_tool) * 1000))
+                results.append((call, _trim(st.mask_obj(res)) if isinstance(res, dict) else {"result": str(res)}))
             turn.append(tool_result_turn(results))
         else:
             flags.append("too_many_steps")       # out of rounds: answer from what the tools found, no more tools
             turn.append({"role": "user", "parts": [{"text": "Stop looking. Answer now from what you found; say what "
                                                              "you could not find."}]})
+            say("Jawab likh raha hoon")
+            t_r = time.monotonic()
             reply = provider.generate(system, _flat(chunks) + turn, [])
+            rounds_ms.append(int((time.monotonic() - t_r) * 1000))
             tin, tout = tin + reply.tokens_in, tout + reply.tokens_out
             text = reply.text or "Is sawaal mein bahut kadam lag gaye. Thoda aasaan karke poochiye?"
     except ProviderError as e:
@@ -268,10 +320,15 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
             flags.append("auto_steps")
     fact = st.unmask(pending_fact)[0] if pending_fact else None
     a = record(db, user, "ANSWER", agent=agent, conversation_id=conv.id, ref_id=q.id, screen=path, text=answer,
-               data={"sources": sources[:30], "steps": steps, "choices": choices, "proposal": proposal, "fact": fact, "picture_leaks": pic_leaks[:8]}, sent=sent, model=model,
+               data={"sources": sources[:30], "steps": steps, "choices": choices, "proposal": proposal, "fact": fact,
+                     "picture_leaks": pic_leaks[:8], "rounds_ms": rounds_ms,
+                     "memory": [c.id for c in examples]}, sent=sent, model=model,
                tokens_in=tin, tokens_out=tout, cost_usd=model_cfg.cost_usd(model, tin, tout), duration_ms=ms,
                flags=flags or None)
-    chunks.append(_strip_images(turn))
+    masked_answer = st.mask_text(answer)
+    memory.save_case(db, user, agent=agent, screen=path, question=masked_q, answer=masked_answer, tools=looked, ms=ms,
+                     tokens_in=tin, question_id=q.id, answer_id=a.id)
+    chunks.append(_compact(masked_q, masked_answer, looked))   # later turns carry only what a follow-up needs
     conv.history, conv.standins, conv.last_at = chunks[-KEEP_CHUNKS:], st.table, utcnow()
     return {"ok": True, "status": "OK", "answer": answer, "sources": _dedupe(sources)[:15], "steps": steps, "choices": choices, "proposal": proposal,
             "fact": fact, "conversation_id": conv.id, "action_id": a.id, "model": model, "ms": ms}
@@ -368,6 +425,30 @@ def _auto_steps(answer: str, screen: dict) -> list[dict]:
             seen.add(hit[1])
             out.append({"text": hit[2], "target": hit[1], "target_text": hit[2]})
     return out[:3]
+
+
+def _compact(masked_q: str, masked_answer: str, looked: list) -> list:
+    """One earlier question for the history: the question, the answer and the look-ups (tool + filters) - never the
+    tool rows themselves, which made later questions send 30,000+ tokens and take a minute."""
+    note = "; ".join(f"{t['name']}({json.dumps(t['args'], ensure_ascii=False)[:200]})" for t in looked)
+    text = (masked_answer or "(answered)")[:3000] + (f"\nLOOKED UP: {note}" if note else "")
+    return [{"role": "user", "parts": [{"text": "QUESTION: " + masked_q}]}, {"role": "model", "parts": [{"text": text}]}]
+
+
+def _trim(obj, rows: int = MAX_ROWS):
+    """Long lists in a tool result are cut to `rows` for the AI (the count of the rest is kept)."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if isinstance(v, list) and len(v) > rows:
+                out[k] = [_trim(x, rows) for x in v[:rows]]
+                out[k + "_not_shown"] = len(v) - rows
+            else:
+                out[k] = _trim(v, rows)
+        return out
+    if isinstance(obj, list):
+        return [_trim(x, rows) for x in obj]
+    return obj
 
 
 def _short(res) -> dict:

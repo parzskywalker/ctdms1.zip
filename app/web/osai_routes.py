@@ -10,21 +10,23 @@ import json
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.models import Company, Customer, OsaiAction, OsaiFact, OutsideAuto, Transporter, User
+from app.models import Company, Customer, OsaiAction, OsaiCase, OsaiConversation, OsaiFact, OutsideAuto, Transporter, User
 from app.models.base import utcnow
 from app.osai import agent
+from app.osai import memory
 from app.osai import proposals as osai_proposals
 from app.osai import models as model_cfg
 from app.osai.log import can_view, cost_table, record
 from app.osai.profiles import PROFILES
 from app.osai.providers import GeminiProvider, ProviderError
-from app.osai.registry import REGISTRY, level_of
+from app.osai.privacy import Standins
+from app.osai.registry import OWNER, REGISTRY, level_of
 from app.security.auth import csrf_protect, require
 from app.services import audit
 from app.services.errors import BusinessError
@@ -52,11 +54,37 @@ def osai_ask(form=Depends(get_form), db: Session = Depends(get_db), user: User =
     pic = form.get("picture") or None
     if pic and (not pic.startswith("data:image/") or len(pic) > 3_000_000):
         pic = None
-    res = agent.ask(db, user, form.get("question") or "", screen if isinstance(screen, dict) else {},
-                    picture=pic, picture_text=form.get("picture_text") or "",
-                    conversation_id=safe_int(form.get("conversation_id")))
-    db.commit()
-    return JSONResponse(res)
+    kw = dict(picture=pic, picture_text=form.get("picture_text") or "", conversation_id=safe_int(form.get("conversation_id")))
+    screen = screen if isinstance(screen, dict) else {}
+    if form.get("stream") != "1":
+        res = agent.ask(db, user, form.get("question") or "", screen, **kw)
+        db.commit()
+        return JSONResponse(res)
+    return StreamingResponse(_stream(db, user, form.get("question") or "", screen, kw), media_type="application/x-ndjson")
+
+
+def _stream(db, user, question, screen, kw):
+    """v1.11: the answer as lines of JSON - each step the moment it happens ('Exceptions dekh raha hoon'), then the
+    answer. The work runs in one thread that alone uses the request's database session."""
+    import queue
+    import threading
+    q = queue.Queue()
+
+    def work():
+        try:
+            res = agent.ask(db, user, question, screen, progress=q.put, **kw)
+            db.commit()
+        except Exception as e:  # noqa: BLE001 - the panel must get an answer, never hang
+            db.rollback()
+            res = {"ok": False, "status": "ERROR", "answer": f"Kuch gadbad hui ({type(e).__name__}). Dobara poochiye."}
+        q.put({"done": True, **res})
+
+    threading.Thread(target=work, daemon=True).start()
+    while True:
+        item = q.get()
+        yield json.dumps(item, ensure_ascii=False, default=str) + "\n"
+        if item.get("done"):
+            break
 
 
 @router.post("/osai/feedback")
@@ -64,9 +92,19 @@ def osai_feedback(form=Depends(get_form), db: Session = Depends(get_db), user: U
     a = db.get(OsaiAction, safe_int(form.get("action_id")) or 0)
     if a is None or a.user_id != user.id:
         raise HTTPException(404)
-    helped = form.get("helped") == "1"
-    record(db, user, "FEEDBACK", agent=a.agent, conversation_id=a.conversation_id, ref_id=a.id,
-           flags=["helped" if helped else "unsolved"], text="helped" if helped else "did not help")
+    sig = form.get("signal") or ("helped" if form.get("helped") == "1" else "unsolved")
+    if sig not in memory.SIGNALS:
+        raise HTTPException(400)
+    text = (form.get("text") or "").strip()[:1000]
+    if sig == "corrected" and not text:
+        raise HTTPException(400)
+    if text:                                   # a correction is kept masked, like everything Junior remembers
+        conv = db.get(OsaiConversation, a.conversation_id) if a.conversation_id else None
+        text = Standins(conv.standins if conv else {}).load_names(db, user).mask_text(text)
+    memory.signal(db, memory.case_of_answer(db, a.id), sig, text)
+    record(db, user, "FEEDBACK", agent=a.agent, conversation_id=a.conversation_id, ref_id=a.id, flags=[sig],
+           text={"helped": "helped", "unsolved": "did not help", "done": "isse ho gaya", "closed": "panel closed",
+                 "corrected": "correction: " + text}.get(sig, sig))
     db.commit()
     return JSONResponse({"ok": True})
 
@@ -77,8 +115,8 @@ def osai_fact(form=Depends(get_form), db: Session = Depends(get_db), user: User 
     fact = (form.get("fact") or "").strip()[:300]
     if a is None or a.user_id != user.id or not fact:
         raise HTTPException(404)
-    if form.get("confirm") == "1":
-        db.add(OsaiFact(fact=fact, agent=a.agent, created_by_id=user.id))
+    if form.get("confirm") == "1":             # decision 7: a fact from staff waits, switched off, for the owner's yes
+        db.add(OsaiFact(fact=fact, agent=a.agent, created_by_id=user.id, is_active=level_of(user) == OWNER))
     record(db, user, "FACT", agent=a.agent, conversation_id=a.conversation_id, ref_id=a.id, trust="suggest",
            text=fact, status="OK" if form.get("confirm") == "1" else "REFUSED")
     db.commit()
@@ -175,7 +213,33 @@ def osai_admin(request: Request, db: Session = Depends(get_db), user: User = Dep
         "limit": cfg.get(db, "osai.daily_limit_per_user"), "cost": cost_table(db),
         "profiles": PROFILES, "registry": REGISTRY,
         "facts": list(db.scalars(select(OsaiFact).order_by(OsaiFact.is_active.desc(), OsaiFact.id.desc()))),
+        "to_learn": _to_learn(db), "learnt": list(db.scalars(select(OsaiCase).where(
+            OsaiCase.status == OsaiCase.APPROVED).order_by(OsaiCase.decided_at.desc()).limit(50))),
         "found_models": request.session.pop("osai_models", None)})
+
+
+def _to_learn(db) -> list:
+    """Cases waiting for the owner: every correction, and answers that clearly worked (score 2+, nothing bad)."""
+    bad = {"unsolved", "corrected", "reasked", "closed"}
+    rows = db.scalars(select(OsaiCase).where(OsaiCase.status == OsaiCase.NEW).order_by(OsaiCase.id.desc()).limit(500))
+    return [c for c in rows if c.correction or (c.score >= 2 and not bad & set(c.signals or []))][:50]
+
+
+@router.post("/osai/cases/{cid}/decide")
+def osai_case_decide(cid: int, form=Depends(get_form), db: Session = Depends(get_db), user: User = Depends(require("ai.admin"))):
+    """The owner's yes / no on what Junior may learn. Only APPROVED cases are ever shown to the AI."""
+    c = db.get(OsaiCase, cid)
+    if c is None:
+        raise HTTPException(404)
+    yes = form.get("decision") == "approve"
+    if form.get("correction") is not None and yes:
+        c.correction = memory.neutral((form.get("correction") or "").strip())[:2000] or None
+    c.status = OsaiCase.APPROVED if yes else OsaiCase.REJECTED
+    c.decided_by_id, c.decided_at = user.id, utcnow()
+    audit.log(db, user, "OSAI_CASE_APPROVED" if yes else "OSAI_CASE_REJECTED", "OSAI", record_type="OsaiCase",
+              record_id=c.id, ref=c.question[:120])
+    db.commit()
+    return redirect("/osai#learn")
 
 
 @router.post("/osai/settings")

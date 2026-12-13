@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.0 - CTDMS Junior 2.0 step 1: memory, signals, faster answers, exceptions (13 Dec)
+- Memory (osai_cases, migration 0029): every answer is kept as a case with neutral stand-ins (<CUSTOMER>, never a real name), the look-ups used, time and a score. Signals: 👍/👎, "Isse ho gaya ✔", "Galat hai" (the person types the right answer), and silent ones (same question again within 2 minutes, panel closed straight after, guided steps followed to "Ho gaya").
+- Owner approval: Administration › CTDMS Junior (AI) › "Junior wants to learn" lists corrections and answers that clearly worked; only APPROVED cases are shown to the AI (as worked examples), and "Stop using" takes one back. A fact confirmed by staff now waits switched off until the owner switches it on.
+- Faster: earlier questions are kept as question + answer + look-ups only (no old rows; answers sent 17,000-55,000 tokens before), tool lists reach the AI cut to 20 rows with the count, and only the matching handbook parts are sent. Each model round and tool is timed in the log.
+- Live steps: the panel shows "Exceptions dekh raha hoon… (3 s)" as it works; a broken connection offers "Dobara poochho".
+- Hindi script: English typed in Hindi script ("टेल इन इंग्लिश") is read as English and answered in English; a single Hindi-script word is a name only when it sounds exactly like it ("इंग्लिश" is never BENGAL). Follow-ups ("वह सारी", "un sab") repeat the last look-up.
+- New look-up "exceptions": scan refusals, dispatch exceptions, invoice problems (rate missing etc.), gate refusals and missing LRs, with counts by type / person / hour / day, the top cases with links and what happened next. Dashboard: "Open exceptions" card (last 3 days, costliest first).
+
 ## 1.10.8 - No-LR transporters + voice language switch (11 Dec)
 - Masters > Transporters "No LR" tick: its invoices never wait in LR Pending / dashboard / CTDMS Junior's LR count; it stays in the normal transporter pickers (migration 0028).
 - CTDMS Junior mic: EN / हिं switch next to the mic (English by default writes Latin letters; remembered on the PC); read-aloud follows it, Hindi-script answers read in Hindi.

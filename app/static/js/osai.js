@@ -33,11 +33,13 @@
     else { btn.focus(); }
   }
   btn.addEventListener('click', () => open(panel.hidden));
-  $('#osai-close').addEventListener('click', () => open(false));
+  let lastAns = null;
+  function closedSoon() { if (lastAns && Date.now() - lastAns.t < 15000) post('/osai/feedback', {action_id: lastAns.id, signal: 'closed'}); lastAns = null; }
+  $('#osai-close').addEventListener('click', () => { closedSoon(); open(false); });
   document.addEventListener('keydown', (e) => {
     if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key || '').toLowerCase() === 'a' && !btn.hidden) { e.preventDefault(); open(panel.hidden); }
   });
-  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearMarks(); open(false); } });
+  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearMarks(); closedSoon(); open(false); } });
 
   // ---------------------------------------------------------------- the screen report
   let seq = 0;
@@ -156,10 +158,12 @@
     if (conv) f.append('conversation_id', conv);
     f.append('screen', JSON.stringify(screenReport()));
     if ($('#osai-shot').checked) { try { const p = await picture(); f.append('picture', p.data); f.append('picture_text', p.text); } catch (e) {} }
+    f.append('stream', '1');
     let r;
-    try { r = await (await fetch('/osai/ask', {method: 'POST', body: f, headers: {'X-CSRF-Token': csrf}})).json(); }
-    catch (e) { r = {ok: false, answer: 'CTDMS se jawab nahi aaya (internet?). Thodi der baad poochiye.'}; }
+    try { r = await streamAsk(f, (st) => { const w = wait.querySelector('.osai-wait'); if (w) w.textContent = st.step + '… (' + Math.round(st.ms / 1000) + ' s)'; }); }
+    catch (e) { r = {ok: false, answer: 'CTDMS se jawab nahi aaya (internet / connection toota).', retry: q}; }
     busy = false; $('#osai-send').disabled = false;
+    lastAns = r.ok && r.action_id ? {id: r.action_id, t: Date.now()} : null;
     if (r.conversation_id) { conv = r.conversation_id; store.set('conv', conv); }
     let html = esc(r.answer || '').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|\n)\s*[*-]\s+/g, '$1• ').replace(/\n/g, '<br>');
     if (r.sources && r.sources.length) html += '<div class="osai-src">Dekha: ' + r.sources.map((s) => `<a href="${esc(s.url)}">${esc(s.label)}</a>`).join(' · ') + '</div>';
@@ -174,15 +178,18 @@
         + '<button type="button" class="btn btn-sm btn-ghost" data-draft="cancel">Hatao</button></div><div class="osai-draft-msg small"></div></div>';
     }
     if (r.fact) html += `<div class="osai-fact">Yaad rakhun? “${esc(r.fact)}” <button type="button" class="btn btn-sm" data-fact="1">Haan</button> <button type="button" class="btn btn-sm btn-ghost" data-fact="0">Nahi</button></div>`;
-    if (r.action_id && r.ok) html += `<div class="osai-fb">Madad mili? <button type="button" class="btn btn-sm btn-ghost" data-fb="1">👍</button><button type="button" class="btn btn-sm btn-ghost" data-fb="0">👎</button>${speakable(r.answer) ? '<button type="button" class="btn btn-sm btn-ghost" data-say="1" title="Read aloud">🔊</button>' : ''}</div>`;
+    if (r.action_id && r.ok) html += `<div class="osai-fb">Madad mili? <button type="button" class="btn btn-sm btn-ghost" data-fb="1">👍</button><button type="button" class="btn btn-sm btn-ghost" data-fb="0">👎</button><button type="button" class="btn btn-sm btn-ghost" data-sig="done" title="Is jawab se kaam ho gaya">Isse ho gaya ✔</button><button type="button" class="btn btn-sm btn-ghost" data-sig="corrected" title="Sahi jawab likhiye">Galat hai</button>${speakable(r.answer) ? '<button type="button" class="btn btn-sm btn-ghost" data-say="1" title="Read aloud">🔊</button>' : ''}</div>`;
+    if (r.retry) html += '<div class="osai-ch"><button type="button" class="btn btn-sm" data-retry="1">Dobara poochho</button></div>';
     wait.innerHTML = html; wait.classList.toggle('osai-err', !r.ok);
+    wait.querySelectorAll('[data-retry]').forEach((b) => b.addEventListener('click', () => { b.disabled = true; ask(r.retry); }));
+    wait.querySelectorAll('[data-sig]').forEach((b) => b.addEventListener('click', () => signal(r.action_id, b.dataset.sig, wait)));
     wait.querySelectorAll('[data-fb]').forEach((b) => b.addEventListener('click', () => feedback(r.action_id, b.dataset.fb === '1', wait)));
     wait.querySelectorAll('[data-say]').forEach((b) => b.addEventListener('click', () => speak(r.answer)));
     wait.querySelectorAll('[data-ch]').forEach((b) => b.addEventListener('click', () => { const c = r.choices[+b.dataset.ch]; wait.querySelectorAll('[data-ch]').forEach((x) => { x.disabled = true; }); b.classList.add('on'); ask(c.ask || c.label); }));
     wait.querySelectorAll('[data-draft]').forEach((b) => b.addEventListener('click', () => draft(b, b.dataset.draft)));
     wait.querySelectorAll('[data-fact]').forEach((b) => b.addEventListener('click', () => fact(r.action_id, r.fact, b.dataset.fact === '1', wait)));
     msgs.scrollTop = msgs.scrollHeight;
-    if (r.steps && r.steps.length) startSteps(r.steps);
+    if (r.steps && r.steps.length) startSteps(r.steps, r.action_id);
   }
   function post(url, data) {
     const f = new FormData(); f.append('csrf_token', csrf); Object.entries(data).forEach(([k, v]) => f.append(k, v));
@@ -201,6 +208,35 @@
       startSteps([{text: 'Approvals kholiye', url: '/approvals', goal: 'Helper ka card approve karna', tip: 'Menu: Approvals › Prepared by CTDMS Junior'},
                   {text: 'Approve dabaiye (remarks optional)', target_text: 'Approve'}]);
     }
+  }
+  async function streamAsk(f, onStep) {
+    // v1.11: the answer comes as lines - each step the moment it happens, then {done: true, ...answer}
+    const res = await fetch('/osai/ask', {method: 'POST', body: f, headers: {'X-CSRF-Token': csrf}});
+    if (!res.ok || !res.body) throw new Error('no answer');
+    const rd = res.body.getReader(), dec = new TextDecoder();
+    let buf = '', last = null;
+    for (;;) {
+      const {value, done} = await rd.read();
+      if (value) buf += dec.decode(value, {stream: true});
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        const item = JSON.parse(line);
+        if (item.done) last = item; else onStep(item);
+      }
+      if (done) break;
+    }
+    if (!last) throw new Error('cut');
+    return last;
+  }
+  function signal(id, sig, box) {
+    const fb = box.querySelector('.osai-fb');
+    if (sig !== 'corrected') { post('/osai/feedback', {action_id: id, signal: sig}); if (fb) fb.textContent = 'Shukriya! Yaad rakhunga.'; return; }
+    if (!fb) return;
+    fb.innerHTML = '<label class="small">Sahi jawab kya hai? (aapke boss ke OK ke baad hi Junior ise seekhega)<textarea rows="2" style="width:100%" class="osai-corr"></textarea></label> <button type="button" class="btn btn-sm">Bhejo</button>';
+    const ta = fb.querySelector('textarea'); ta.focus();
+    fb.querySelector('button').addEventListener('click', () => { const t = ta.value.trim(); if (!t) return; post('/osai/feedback', {action_id: id, signal: 'corrected', text: t}); fb.textContent = 'Shukriya - boss ke OK ke baad Junior ye seekh lega.'; });
   }
   function feedback(id, ok, box) { post('/osai/feedback', {action_id: id, helped: ok ? '1' : '0'}); const fb = box.querySelector('.osai-fb'); if (fb) fb.textContent = ok ? 'Shukriya!' : 'Theek hai - yeh sudhaar ke liye note ho gaya.'; }
   function fact(id, text, yes, box) { post('/osai/fact', {action_id: id, fact: text, confirm: yes ? '1' : '0'}); const f = box.querySelector('.osai-fact'); if (f) f.textContent = yes ? 'Yaad rakh liya.' : 'Theek hai, nahi rakha.'; }
@@ -260,14 +296,15 @@
     $$('.osai-hl').forEach((x) => x.classList.remove('osai-hl'));
     $$('.osai-badge, .osai-tip').forEach((x) => x.remove());
   }
-  let goal = '', tip = '';
-  function save(extra) { store.set('steps', at < steps.length ? {list: steps, at, goal, tip, ...(extra || {})} : null); }
+  let goal = '', tip = '', stepsFrom = null;
+  function save(extra) { store.set('steps', at < steps.length ? {list: steps, at, goal, tip, aid: stepsFrom, ...(extra || {})} : null); }
   function advance() { at += 1; save(); if (at >= steps.length) finish(); else setTimeout(() => mark(at), 250); }
   function finish() {
     clearMarks();
     $('#osai-steps').hidden = false; $('#osai-go').hidden = true; $('#osai-help').hidden = true; $('#osai-next').hidden = true;
     $('#osai-goal').hidden = !goal; $('#osai-goal').textContent = goal ? 'Kaam: ' + goal : '';
     $('#osai-step-txt').textContent = 'Ho gaya ✔' + (tip ? '  ·  Agli baar: ' + tip : '');
+    if (stepsFrom) { post('/osai/feedback', {action_id: stepsFrom, signal: 'done'}); stepsFrom = null; }
     $('#osai-clear').textContent = 'OK';
     store.set('steps', null); steps = [];
   }
@@ -321,9 +358,9 @@
       setTimeout(() => { if (steps[at - 1] === s) { at -= 1; advance(); } }, 600);   // same screen: show the next step
     }, {once: true});
   }
-  function startSteps(list) { steps = list; at = 0; goal = (list[0] && list[0].goal) || ''; tip = (list[0] && list[0].tip) || ''; save({path: location.pathname}); mark(0); }
+  function startSteps(list, aid) { steps = list; at = 0; goal = (list[0] && list[0].goal) || ''; tip = (list[0] && list[0].tip) || ''; stepsFrom = aid || null; save({path: location.pathname}); mark(0); }
   $('#osai-next').addEventListener('click', () => advance());
   $('#osai-go').addEventListener('click', () => { const s = steps[at]; save({go: true}); location.href = s.url; });
   const pending = store.get('steps');
-  if (pending && pending.list) { steps = pending.list; at = pending.at || 0; goal = pending.goal || ''; tip = pending.tip || ''; setTimeout(() => { open(true); if (at >= steps.length) finish(); else mark(at); }, 300); }   // a job is on: the guide stays open on every screen
+  if (pending && pending.list) { steps = pending.list; at = pending.at || 0; goal = pending.goal || ''; tip = pending.tip || ''; stepsFrom = pending.aid || null; setTimeout(() => { open(true); if (at >= steps.length) finish(); else mark(at); }, 300); }   // a job is on: the guide stays open on every screen
 })();

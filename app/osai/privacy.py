@@ -142,7 +142,9 @@ class Standins:
                     if size == 1 and len(skeleton(latin(typed))) < 3:
                         continue                     # "में", "डेट": too short to be anybody's name
                     for pat, kind, name in self.names:
-                        if len(pat.split()) == size and (size > 1 or len(pat) >= 5) and same_name(typed, pat):
+                        if size == 1 and (len(pat) < 5 or " " in pat or skeleton(latin(typed)) != skeleton(pat)):
+                            continue                 # one word: only an exact sound match ("इंग्लिश" is never BENGAL)
+                        if len(pat.split()) == size and same_name(typed, pat):
                             found = (chunk[0][0], chunk[-1][1], kind, name)
                             break
                     if found:

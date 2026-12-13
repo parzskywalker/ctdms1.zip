@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select
 
 from app.config import get_settings
 from app.models import (
-    AuditLog, CaseScan, CaseStatus, CFA, Company, Customer, DispatchCase, DispatchSlip, Invoice, InvoiceStatus, Loading, Location,
+    AuditLog, CaseScan, CaseStatus, CFA, Company, Customer, DispatchCase, DispatchException, DispatchSlip, ExceptionCode, Invoice, InvoiceStatus, Loading, Location,
     OutsideAuto, Transporter, TransporterRate, User,
 )
 from app.models.freight import RateStatus
@@ -513,6 +513,205 @@ def refusals(ctx: Context, date_from=None, date_to=None, invoice_no=None):
     return {"found": len(out) + len(evs), "date_from": a.isoformat(), "date_to": b.isoformat(), "refusals": out[:80],
             "history": [_event(e, people) for e in evs],
             "note": "Refusals of 'make gate pass' and of the gate pass form are recorded from v1.10 on"}
+
+
+# ----------------------------------------------------------------------------- exceptions (v1.11.0)
+EXC_TYPES = {"scan_refused": "Carton scan refused", "dispatch_exception": "Dispatch exception (decided on the spot)",
+             "invoice_exception": "Invoice problem", "gate_refused": "Gate pass / gate-out refused",
+             "lr_missing": "Gone out, LR number missing"}
+_OK_SCANS = ("OK", "GONE_OUT", "PAWATI_OK")
+_NOT_EXCEPTIONS = ("GARAGE_CHANGE", "INVOICE_FIX")        # record fixes kept in the same table, not exceptions
+
+
+def _hm(dt: datetime, ref: datetime | None = None) -> str:
+    """'16:32' (add the day when it is not the day of `ref`)."""
+    return f"{dt:%H:%M}" if ref is None or dt.date() == ref.date() else f"{dt:%d %b %H:%M}"
+
+
+@register("exceptions",
+          "ONE tool for EVERY kind of exception / problem in a date range: carton scans refused, dispatch exceptions "
+          "decided by the Depot Manager, invoice problems (no rate, boxes missing, area), gate pass / gate-out refused, "
+          "gone out with the LR number still missing. Gives counts by type, person, hour and day, and the top cases with "
+          "a link and what happened next. Prefer it over `refusals` for 'kitne exception aaye', 'exceptions kaise theek "
+          "hue', 'before this were there any exceptions'. Dates default to today.",
+          {"type": "object", "properties": {
+              **DATE_PROPS,
+              "kind": {"type": "string", "enum": list(EXC_TYPES), "description": "only this type"},
+              "invoice_no": {"type": "string"},
+              "only_open": {"type": "boolean", "description": "list only cases with no fix found yet"}}})
+def exceptions(ctx: Context, date_from=None, date_to=None, kind=None, invoice_no=None, only_open=False):
+    db, user = ctx.db, ctx.user
+    today = ctx.today or date.today()
+    a = _d(date_from) or today
+    b = _d(date_to) or a
+    if b < a:
+        a, b = b, a
+    if kind and kind not in EXC_TYPES:
+        return {"found": 0, "note": "kind must be one of: " + ", ".join(EXC_TYPES)}
+    lo, hi = _utc(a), _utc(b, end=True)
+    want = lambda k: not kind or kind == k                       # noqa: E731
+    names = {u.id: u.username for u in db.scalars(select(User))}
+    cfas = {c.id for c in visible_cfas(db, user, active_only=False)}
+    owner = level_of(user) == OWNER
+    no = invoice_no.strip() if invoice_no else None
+    slips: dict = {}
+
+    def slip(i):
+        if i not in slips:
+            slips[i] = db.get(DispatchSlip, i) if i else None
+        return slips[i]
+
+    cases: list[dict] = []
+    capped = False
+
+    def add(t_local, typ, label, who, inv, sl, why, nxt, open_, url, code=None):
+        cases.append({"t": t_local, "kind": typ, "label": label, "by": who, "invoice_no": inv.invoice_no if inv else None,
+                      "dispatch_no": sl.dispatch_no if sl else None, "why": (why or "")[:80], "next": nxt, "open": open_,
+                      "url": url, "code": code})
+
+    # 1. carton scans refused (+ a later OK scan of the same code)
+    if want("scan_refused"):
+        stmt = (select(CaseScan, Invoice).join(DispatchCase, DispatchCase.id == CaseScan.case_id, isouter=True)
+                .join(Invoice, Invoice.id == DispatchCase.invoice_id, isouter=True)
+                .where(CaseScan.scanned_at >= lo, CaseScan.scanned_at <= hi, CaseScan.result.notin_(["OK", "REMOVED", "GONE_OUT", "PAWATI_OK"])))
+        if no:
+            stmt = stmt.where(Invoice.invoice_no.ilike(f"%{no}%"))
+        rows = list(db.execute(stmt.order_by(CaseScan.scanned_at.desc()).limit(200)))
+        capped = capped or len(rows) == 200
+        oks: dict = {}
+        codes = {s.scanned_code for s, _ in rows}
+        if codes:
+            for code, at, uid in db.execute(select(CaseScan.scanned_code, CaseScan.scanned_at, CaseScan.scanned_by_id).where(
+                    CaseScan.scanned_code.in_(codes), CaseScan.result.in_(_OK_SCANS), CaseScan.scanned_at >= lo)
+                    .order_by(CaseScan.scanned_at).limit(1000)):
+                oks.setdefault(code, []).append((at, uid))
+        for s, inv in rows:
+            sl = slip(s.slip_id)
+            if inv is not None and not can_see_invoice(user, inv):
+                continue
+            if inv is None and sl is not None and not owner and sl.cfa_id not in cfas:
+                continue
+            where = "gate" if (s.station or "").startswith("gate") or s.slip_id else (s.station or "loading")
+            t = to_local(s.scanned_at)
+            later = next(((at, uid) for at, uid in oks.get(s.scanned_code, []) if at > s.scanned_at), None)
+            nxt = (f"scanned OK at {_hm(to_local(later[0]), t)} by {names.get(later[1], 'someone')}" if later
+                   else "not fixed yet")
+            add(t, "scan_refused", EXC_TYPES["scan_refused"], names.get(s.scanned_by_id), inv, sl,
+                f"{SCAN_WORDS.get(s.result, s.result.lower())} (at {where})", nxt, later is None,
+                f"/invoices/{inv.id}" if inv else (f"/gatepass/{sl.id}" if sl else "/gatepass/gate"))
+
+    # 2. dispatch exceptions decided by the Depot Manager
+    if want("dispatch_exception"):
+        stmt = (select(DispatchException, Invoice).join(Invoice, Invoice.id == DispatchException.invoice_id, isouter=True)
+                .where(DispatchException.created_at >= lo, DispatchException.created_at <= hi,
+                       DispatchException.kind.notin_(_NOT_EXCEPTIONS)))
+        if no:
+            stmt = stmt.where(Invoice.invoice_no.ilike(f"%{no}%"))
+        rows = list(db.execute(stmt.order_by(DispatchException.created_at.desc()).limit(200)))
+        capped = capped or len(rows) == 200
+        for ex, inv in rows:
+            sl = slip(ex.slip_id)
+            if inv is not None and not can_see_invoice(user, inv):
+                continue
+            if inv is None and not owner and not (sl is not None and sl.cfa_id in cfas):
+                continue
+            who = names.get(ex.user_id)
+            if sl is not None and sl.gate_out_at:
+                nxt, open_ = f"decided by {who or 'depot manager'}; gate pass gone out at {_hm(to_local(sl.gate_out_at), to_local(ex.created_at))}", False
+            elif sl is not None and not sl.is_void:
+                nxt, open_ = f"decided by {who or 'depot manager'}; gate pass not gone out yet", True
+            else:
+                nxt, open_ = f"decided by {who or 'depot manager'}", False
+            add(to_local(ex.created_at), "dispatch_exception", ex.label, who, inv, sl, ex.reason, nxt, open_,
+                f"/gatepass/{sl.id}" if sl else (f"/invoices/{inv.id}" if inv else "/gatepass"))
+
+    # 3. invoices that carry an exception code (open while the code is set)
+    if want("invoice_exception"):
+        at = func.coalesce(Invoice.imported_at, Invoice.created_at)
+        stmt = apply_invoice_scope(select(Invoice), user).where(
+            Invoice.exception_code.isnot(None), Invoice.status != S.CANCELLED, at >= lo, at <= hi)
+        if no:
+            stmt = stmt.where(Invoice.invoice_no.ilike(f"%{no}%"))
+        invs = list(db.scalars(stmt.order_by(at.desc()).limit(200)))
+        capped = capped or len(invs) == 200
+        for inv in invs:
+            label = ExceptionCode.LABELS.get(inv.exception_code, inv.exception_code)
+            add(to_local(inv.imported_at or inv.created_at), "invoice_exception", label, names.get(inv.imported_by_id), inv,
+                slip(inv.dispatch_slip_id), inv.exception_reason or label, "still open", True, f"/invoices/{inv.id}",
+                inv.exception_code)
+
+    # 4. gate pass / gate-out / make-gate-pass refused (+ the slip gone out afterwards)
+    if want("gate_refused") and not no:
+        evs = list(db.scalars(select(AuditLog).where(AuditLog.ts >= lo, AuditLog.ts <= hi, AuditLog.action.in_(sorted(REFUSED)))
+                              .order_by(AuditLog.ts.desc()).limit(150)))
+        capped = capped or len(evs) == 150
+        for e in evs:
+            rid = int(e.record_id) if (e.record_id or "").isdigit() else None
+            sl = slip(rid) if e.record_type == "DispatchSlip" else None
+            lod = db.get(Loading, rid) if (e.record_type == "Loading" and rid) else None
+            obj = sl or lod
+            if not owner and not (obj.cfa_id in cfas if obj is not None else e.user_id == user.id):
+                continue
+            t = to_local(e.ts)
+            nxt, open_ = "not fixed yet", True
+            if sl is not None and sl.gate_out_at and sl.gate_out_at >= e.ts:
+                nxt, open_ = f"gone out at {_hm(to_local(sl.gate_out_at), t)} by {names.get(sl.gate_out_by_id, 'gate staff')}", False
+            elif sl is not None and sl.is_void:
+                nxt, open_ = "gate pass voided", False
+            elif lod is not None and lod.slip_id:
+                made = slip(lod.slip_id)
+                nxt, open_ = f"gate pass {made.dispatch_no} made" if made else "gate pass made", False
+            add(t, "gate_refused", ACTION_WORDS.get(e.action, e.action.lower()), e.username if e.username != "system" else None,
+                None, sl or (slip(lod.slip_id) if lod is not None and lod.slip_id else None), e.reason or "", nxt, open_,
+                f"/gatepass/{sl.id}" if sl else (f"/loadings/{lod.id}" if lod else "/gatepass"))
+
+    # 5. gone out and still no LR number (transporters marked "No LR" are left out, as in LR pending)
+    if want("lr_missing"):
+        stmt = apply_invoice_scope(select(Invoice), user).where(
+            Invoice.status == S.DISPATCHED, Invoice.dispatch_date >= a, Invoice.dispatch_date <= b, Invoice.lr_no.is_(None),
+            Invoice.transporter_id.isnot(None),
+            Invoice.transporter_id.notin_(select(Transporter.id).where(Transporter.no_lr.is_(True))))
+        if no:
+            stmt = stmt.where(Invoice.invoice_no.ilike(f"%{no}%"))
+        invs = list(db.scalars(stmt.order_by(Invoice.dispatch_date.desc(), Invoice.id.desc()).limit(200)))
+        capped = capped or len(invs) == 200
+        for inv in invs:
+            days = max(0, (today - inv.dispatch_date).days)
+            add(datetime.combine(inv.dispatch_date, inv.dispatch_time or time(0, 0)), "lr_missing", EXC_TYPES["lr_missing"],
+                names.get(inv.completed_by_id), inv, slip(inv.dispatch_slip_id), "LR number not entered",
+                f"LR still missing ({days} day{'s' if days != 1 else ''})", True, f"/invoices/{inv.id}")
+
+    cases.sort(key=lambda c: c["t"], reverse=True)
+    by_type: dict = {}
+    by_person: dict = {}
+    by_hour: dict = {}
+    by_day: dict = {}
+    for c in cases:
+        by_type[c["kind"]] = by_type.get(c["kind"], 0) + 1
+        if c["by"]:
+            by_person[c["by"]] = by_person.get(c["by"], 0) + 1
+        h = f"{c['t'].hour:02d}"
+        by_hour[h] = by_hour.get(h, 0) + 1
+        d = c["t"].date().isoformat()
+        by_day[d] = by_day.get(d, 0) + 1
+    shown = [c for c in cases if c["open"]] if only_open else cases
+    top = [{"kind": c["kind"], "label": c["label"], "time": c["t"].isoformat(timespec="seconds"), "by": c["by"],
+            "invoice_no": c["invoice_no"], "dispatch_no": c["dispatch_no"], "why": c["why"], "next": c["next"],
+            "url": c["url"], "open": c["open"], **({"code": c["code"]} if c["code"] else {})}
+           for c in shown[:15]]
+    # Field names are the ones privacy.py lets through (by_type / by_person / still_open... would be dropped):
+    # groups = by type, summary = by person (top 8), rows = by hour, history = by day, pending = still open, items = top cases
+    out = {"found": len(cases), "total": len(cases), "date_from": a.isoformat(), "date_to": b.isoformat(),
+           "groups": [{"kind": k, "label": EXC_TYPES[k], "count": n} for k, n in sorted(by_type.items(), key=lambda x: -x[1])],
+           "summary": [{"by": k, "count": n} for k, n in sorted(by_person.items(), key=lambda x: -x[1])[:8]],
+           "rows": [{"time": h, "count": by_hour[h]} for h in sorted(by_hour)],
+           "history": [{"day": d, "count": by_day[d]} for d in sorted(by_day)],
+           "pending": sum(1 for c in cases if c["open"]), "items": top,
+           "_sources": [{"label": f"{c['label']}: {c['invoice_no'] or c['dispatch_no'] or ''}".strip(" :"), "url": c["url"]}
+                        for c in shown[:15]]}
+    if capped:
+        out["note"] = "Very many cases: counts cover the newest ones only"
+    return out
 
 
 # ----------------------------------------------------------------------------- the screen: light up the next steps

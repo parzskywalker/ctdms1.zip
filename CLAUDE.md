@@ -20,5 +20,9 @@ username / password managed under Administration › Users.
 
 ## After every iteration
 1. Run the tests.
+   If a screen, rule, button or message changed: update `app/osai/handbook.md` (CTDMS Junior's handbook) and add
+   questions for it to the Junior question bank, so Junior keeps improving as CTDMS grows.
+   If a screen, rule, button or message changed: update `app/osai/handbook.md` (CTDMS Junior's handbook) and add
+   questions for it to the Junior question bank, so Junior keeps improving as CTDMS grows.
 2. Add a short entry at the top of `CHANGELOG.md`.
 3. Commit with a clear message and push: `git add -A`, `git commit -m "..."`, `git push`.

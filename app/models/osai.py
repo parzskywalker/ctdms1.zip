@@ -124,3 +124,35 @@ for _sql in APPEND_ONLY_SQLITE:
     event.listen(OsaiAction.__table__, "after_create", DDL(_sql).execute_if(dialect="sqlite"))
 for _sql in APPEND_ONLY_PG:
     event.listen(OsaiAction.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
+
+
+class OsaiCase(Base):
+    """v1.11 (Junior 2.0, phase 0.1): one answered question and how it ended - the warehouse brain's memory. Question,
+    answer and correction hold NEUTRAL stand-ins (<CUSTOMER>, <AMOUNT>), never real names. The score comes from the
+    signals (app/osai/memory.py). Only APPROVED cases are ever shown to the AI; the owner decides on the Junior admin page."""
+    __tablename__ = "osai_cases"
+
+    NEW, APPROVED, REJECTED = "NEW", "APPROVED", "REJECTED"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    agent: Mapped[str] = mapped_column(String(40), default="osai_helper")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    cfa_id: Mapped[int | None] = mapped_column(ForeignKey("cfas.id"))      # the asker's one depot; None = all CTDMS
+    screen: Mapped[str | None] = mapped_column(String(200))
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str | None] = mapped_column(Text)
+    correction: Mapped[str | None] = mapped_column(Text)                    # "Galat hai - sahi ye hai" (masked)
+    tools: Mapped[list | None] = mapped_column(JSON, default=list)          # [{"name", "args"}] the look-ups used
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    signals: Mapped[list | None] = mapped_column(JSON, default=list)        # helped / done / unsolved / reasked / ...
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10), default="NEW", index=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    version: Mapped[str | None] = mapped_column(String(20))                 # the CTDMS version it was learnt on
+    question_id: Mapped[int | None] = mapped_column(Integer)
+    answer_id: Mapped[int | None] = mapped_column(Integer, index=True)
+
+    user = relationship("User", foreign_keys=[user_id])

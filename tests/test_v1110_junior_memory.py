@@ -1,0 +1,167 @@
+"""v1.11.0 (Junior 2.0 step 1): case memory, signals, owner approval, shorter prompts, live steps, Hindi-script English."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from sqlalchemy import select
+
+from app.models import OsaiCase, OsaiFact, User
+from app.osai import agent, memory
+from app.osai.privacy import Standins
+from app.osai.providers import FakeProvider
+from app.services import settings_service as cfg
+
+
+@pytest.fixture()
+def junior(db):
+    cfg.set_value(db, "osai.enabled", True)
+    db.commit()
+    yield
+    agent._test_provider = None
+    cfg.set_value(db, "osai.enabled", False)
+    db.commit()
+
+
+def _ask(w, q, **kw):
+    return w.post("/osai/ask", {"question": q, "screen": "{}", **kw}).json()
+
+
+def _case(db, answer_id):
+    db.expire_all()
+    return db.scalar(select(OsaiCase).where(OsaiCase.answer_id == answer_id))
+
+
+def test_each_answer_becomes_a_case_with_neutral_stand_ins_and_signals_score_it(web, db, junior):
+    agent._test_provider = FakeProvider(script=[{"calls": [{"name": "find_invoices", "args": {}}]}, {"text": "3 invoices."}])
+    w = web("cfa.raipur")
+    r = _ask(w, "Raipur ke pending invoice kitne hai?")
+    c = _case(db, r["action_id"])
+    assert c is not None and c.status == "NEW" and c.tools[0]["name"] == "find_invoices" and c.version
+    assert "3 invoices" in c.answer
+    w.post("/osai/feedback", {"action_id": r["action_id"], "signal": "done"})
+    assert _case(db, r["action_id"]).score == 2 and "done" in _case(db, r["action_id"]).signals
+    w.post("/osai/feedback", {"action_id": r["action_id"], "helped": "1"})        # the old 👍 still works
+    assert _case(db, r["action_id"]).score == 4
+    assert w.post("/osai/feedback", {"action_id": r["action_id"], "signal": "corrected"}).status_code == 400  # needs text
+
+
+def test_a_correction_waits_for_the_owner_and_is_used_only_after_approval(web, db, junior):
+    """Bank 113 + 114: a correction is not used until approved; after approval it is the worked example; rejected never."""
+    agent._test_provider = FakeProvider(script=[{"text": "LR Local raipur ka bhi chahiye."}])
+    w = web("cfa.raipur")
+    r = _ask(w, "Local raipur ka LR kya daalna hai?")
+    w.post("/osai/feedback", {"action_id": r["action_id"], "signal": "corrected",
+                              "text": "Galat hai - Local raipur ka LR nahi hota, box khaali chhodo"})
+    c = _case(db, r["action_id"])
+    assert "corrected" in c.signals and "khaali" in c.correction and c.status == "NEW"
+    fake = FakeProvider(script=[{"text": "ok"}])
+    agent._test_provider = fake
+    _ask(w, "Local raipur ka LR kya daalna hai?", conversation_id="")
+    assert "PAST CASES" not in fake.sent[0]                                     # before approval: not used
+    admin = web("admin")
+    assert "Junior wants to learn" in admin.get("/osai").text
+    admin.post(f"/osai/cases/{c.id}/decide", {"decision": "approve", "correction": c.correction})
+    fake = FakeProvider(script=[{"text": "ok"}])
+    agent._test_provider = fake
+    r2 = _ask(w, "Local raipur ke liye LR kya daalna hai?", conversation_id="")
+    assert "PAST CASES" in fake.sent[0] and "khaali" in fake.sent[0]          # after approval: the right answer
+    db.expire_all()
+    a = db.get(__import__("app.models", fromlist=["OsaiAction"]).OsaiAction, r2["action_id"])
+    assert "memory_used" in (a.flags or []) and a.data["memory"] == [c.id]
+    admin.post(f"/osai/cases/{c.id}/decide", {"decision": "reject"})          # stop using it
+    fake = FakeProvider(script=[{"text": "ok"}])
+    agent._test_provider = fake
+    _ask(w, "Local raipur ka LR kya daalna hai?", conversation_id="")
+    assert "PAST CASES" not in fake.sent[0]
+
+
+def test_only_the_owner_decides_what_junior_learns(web, db, junior):
+    agent._test_provider = FakeProvider(script=[{"text": "ok"}])
+    w = web("cfa.raipur")
+    r = _ask(w, "kuch bhi")
+    c = _case(db, r["action_id"])
+    w.post(f"/osai/cases/{c.id}/decide", {"decision": "approve"})
+    assert _case(db, r["action_id"]).status == "NEW"
+
+
+def test_asking_the_same_again_marks_the_last_answer_and_asks_for_a_different_try(web, db, junior):
+    """Bank 116."""
+    agent._test_provider = FakeProvider(script=[{"text": "Pata nahi."}])
+    w = web("cfa.raipur")
+    r = _ask(w, "kal ke din kitne exception aaye the?")
+    fake = FakeProvider(script=[{"text": "12 exceptions."}])
+    agent._test_provider = fake
+    r2 = _ask(w, "kal ke din kitne exception aaye the??", conversation_id=r["conversation_id"])
+    assert "reasked" in _case(db, r["action_id"]).signals
+    assert "asked nearly the same thing" in fake.sent[0]
+
+
+def test_follow_ups_carry_the_look_ups_but_never_the_old_rows(web, db, junior):
+    agent._test_provider = FakeProvider(script=[{"calls": [{"name": "refusals", "args": {"date_from": "2026-12-09"}}]},
+                                                {"text": "Kal 2 refusals."}])
+    w = web("cfa.raipur")
+    r = _ask(w, "kal kitne scan refuse hue?")
+    fake = FakeProvider(script=[{"text": "ok"}])
+    agent._test_provider = fake
+    _ask(w, "un sab ka reason batao", conversation_id=r["conversation_id"])
+    sent = json.loads(fake.sent[0])
+    history = json.dumps(sent["contents"][:-1], ensure_ascii=False)
+    assert "LOOKED UP: refusals" in history and "2026-12-09" in history
+    assert "functionResponse" not in history                                   # the rows are not sent again
+    assert "FOLLOW-UPS" in sent["system"]
+
+
+def test_the_handbook_goes_in_parts_and_the_matching_part_is_in():
+    full = agent.handbook()
+    part = memory.handbook_for("gate pass form me transporter kaise chunu", {"path": "/gatepass/new", "title": "New gatepass"})
+    assert len(part) < len(full) * 0.8
+    assert "The gate pass form" in part and "Mistakes and fixes" in part      # matching long part + short parts
+    assert "not shown this time" in part
+
+
+def test_hindi_script_english_is_read_as_english_and_never_hidden_as_a_name(web, db, junior):
+    from app.models import Customer, Location
+    loc = db.scalar(select(Location))
+    for code, name in (("BNG1", "BENGAL"), ("BNG2", "BENGAL MEDICAL STORES")):
+        if not db.scalar(select(Customer).where(Customer.code == code)):
+            db.add(Customer(code=code, name=name, location_id=loc.id))
+    db.commit()
+    st = Standins().load_names(db)
+    assert "इंग्लिश" in st.mask_text("शो मी द लिस्ट इन इंग्लिश")                  # "English" is never BENGAL
+    masked = st.mask_text("बंगाल मेडिकल स्टोर्स का पेंडिंग इनवॉइस")
+    assert "मेडिकल" not in masked and "CUSTOMER_" in masked                     # the real customer still is hidden
+    assert "CUSTOMER_" in st.mask_text("बंगाल ka invoice")                       # one word that IS the name, exactly
+    fake = FakeProvider(script=[{"text": "ok"}])
+    agent._test_provider = fake
+    _ask(web("cfa.raipur"), "बिफोर थिस वेयर थेरे एनी एक्सेप्सनस?")
+    assert "READ AS: biphor this" in fake.sent[0] and "speaking ENGLISH" in fake.sent[0]
+
+
+def test_a_fact_from_staff_waits_switched_off_for_the_owner(web, db, junior):
+    agent._test_provider = FakeProvider(script=[{"calls": [{"name": "remember_fact", "args": {"fact": "Ramu wale = Ramu Roadlines"}}]},
+                                                {"text": "Theek hai."}])
+    w = web("cfa.raipur")
+    r = _ask(w, "ramu wale matlab Ramu Roadlines")
+    w.post("/osai/fact", {"action_id": r["action_id"], "fact": r["fact"], "confirm": "1"})
+    db.expire_all()
+    f = db.scalar(select(OsaiFact).where(OsaiFact.fact == r["fact"]))
+    assert f is not None and f.is_active is False
+
+
+def test_the_answer_streams_its_steps_then_the_answer(web, db, junior):
+    agent._test_provider = FakeProvider(script=[{"calls": [{"name": "refusals", "args": {}}]}, {"text": "Koi refusal nahi."}])
+    res = web("cfa.raipur").post("/osai/ask", {"question": "aaj scan refuse hue?", "screen": "{}", "stream": "1"})
+    lines = [json.loads(x) for x in res.text.splitlines() if x.strip()]
+    steps = [x["step"] for x in lines if "step" in x]
+    assert steps[0] == "Soch raha hoon" and "Refused scans dekh raha hoon" in steps
+    assert lines[-1]["done"] and lines[-1]["answer"] == "Koi refusal nahi."
+    db.expire_all()
+    a = db.get(__import__("app.models", fromlist=["OsaiAction"]).OsaiAction, lines[-1]["action_id"])
+    assert len(a.data["rounds_ms"]) == 2
+
+
+def test_long_tool_lists_reach_the_ai_cut_with_the_count_kept():
+    out = agent._trim({"rows": list(range(50)), "nested": {"items": [{"x": i} for i in range(30)]}, "n": 50})
+    assert len(out["rows"]) == agent.MAX_ROWS and out["rows_not_shown"] == 30
+    assert len(out["nested"]["items"]) == agent.MAX_ROWS and out["nested"]["items_not_shown"] == 10 and out["n"] == 50

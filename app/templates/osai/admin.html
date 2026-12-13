@@ -50,9 +50,27 @@
 </div>
 </div>
 
+<div class="card" style="margin-top:16px" id="learn">
+  <h3 style="margin-top:0">Junior wants to learn ({{ to_learn|length }})</h3>
+  <p class="small muted">Staff corrections and answers that clearly worked. Nothing here is used until you approve it; an approved case becomes a worked example for similar questions. Names show as &lt;CUSTOMER&gt; etc. - Junior's memory keeps no real names.</p>
+  <div class="table-wrap"><table class="data"><thead><tr><th>Question</th><th>Junior said / the right answer</th><th>Signals</th><th></th></tr></thead><tbody>
+  {% for c in to_learn %}<tr>
+    <td style="max-width:260px">{{ c.question }}<div class="small muted">{{ c.created_at|dt }} · {{ c.user.username if c.user else '' }} · {{ c.screen or '' }}</div></td>
+    <td style="max-width:420px"><div class="small">{{ c.answer|truncate(400) }}</div>
+      <form method="post" action="/osai/cases/{{ c.id }}/decide" style="margin-top:6px"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <textarea name="correction" rows="2" style="width:100%" placeholder="(optional) the right answer, if Junior's was wrong">{{ c.correction or '' }}</textarea>
+        <div class="row" style="gap:6px;margin-top:4px"><button class="btn btn-sm" name="decision" value="approve" type="submit">Approve</button><button class="btn btn-sm" name="decision" value="reject" type="submit">Reject</button></div></form></td>
+    <td class="small">{{ (c.signals or [])|join(', ') }}<br>score {{ c.score }}</td><td></td></tr>
+  {% else %}<tr><td colspan="4" class="empty">Nothing waiting.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if learnt %}<details style="margin-top:8px"><summary>Approved ({{ learnt|length }})</summary>
+  <div class="table-wrap"><table class="data"><tbody>{% for c in learnt %}<tr><td>{{ c.question }}</td><td class="small">{{ (c.correction or c.answer)|truncate(200) }}</td><td class="nowrap small">{{ c.decided_at|dt }}</td>
+    <td><form method="post" action="/osai/cases/{{ c.id }}/decide"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-sm" name="decision" value="reject" type="submit">Stop using</button></form></td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+</div>
+
 <div class="card" style="margin-top:16px" id="memory">
   <h3 style="margin-top:0">Shared memory (facts the team confirmed)</h3>
-  <p class="small muted">The helper suggests a fact; it is saved only when the person taps "Haan". You can change or switch off any fact here.</p>
+  <p class="small muted">Junior suggests a fact and the person taps "Haan". A fact from staff stays <b>switched off</b> until you switch it on here; only switched-on facts are used.</p>
   <div class="table-wrap"><table class="data"><thead><tr><th>Fact</th><th>Added</th><th>By</th><th></th></tr></thead><tbody>
   {% for f in facts %}<tr{% if not f.is_active %} class="muted"{% endif %}>
     <td><form method="post" action="/osai/facts" class="row" style="gap:6px"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="fact_id" value="{{ f.id }}"><input name="text" value="{{ f.fact }}" style="min-width:320px"><input type="hidden" name="active" value="{{ '1' if f.is_active else '0' }}"><button class="btn btn-sm" type="submit">Save</button></form></td>

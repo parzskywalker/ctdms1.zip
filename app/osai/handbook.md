@@ -75,5 +75,8 @@ Each job: the screens in order, the button on each, who does it. Give ALL steps 
 ## Keys
 F1 help · F2 new gate pass · F3 go to a screen · F4 search · F6 take off / start loading · F7 phone camera · F8 make / generate · F9 save as plan · F10 reports · Esc back · Alt+M menu · Alt+B fold menu · / quick find · Alt+A CTDMS Junior.
 
+## CTDMS Junior itself
+Under each answer: 👍 / 👎, **Isse ho gaya ✔** (this fixed it) and **Galat hai** (type the right answer). A correction or a new fact is used only after the owner approves it (Administration › CTDMS Junior (AI) › Junior wants to learn). The "Open exceptions" card on the dashboard lists the open problems of the last 3 days.
+
 ## Who can do what (default roles)
 Depot Manager: loads, gate passes, voids before gone out, approvals of exceptions, rates (and may approve his own rate change). Dispatch Operator: imports, labels, loading, gate passes from plans. Administrator: everything incl. masters, users, settings, void after gone out. Guard: gate check only.

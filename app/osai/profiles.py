@@ -22,7 +22,7 @@ OSAI_HELPER = Profile(
           "are on, find out what is wrong or what they want, look up the facts with your tools, and solve it with them "
           "step by step. You do the support work the owner used to do on the phone."),
     tools=["find_invoices", "freight_summary", "get_rate", "get_gatepass", "get_loading", "tbb_due",
-           "record_history", "recent_activity", "refusals", "whats_on_now", "show_steps", "offer_choices",
+           "record_history", "recent_activity", "refusals", "exceptions", "whats_on_now", "show_steps", "offer_choices",
            "prepare_transporter", "prepare_rate", "prepare_invoice_fix", "remember_fact"],
     rules=[
         "Answer in the language and script the person used (Hindi, Hinglish in Roman letters, or English). Screen, "
@@ -54,6 +54,8 @@ OSAI_HELPER = Profile(
         "'Ye ... kaha dalna hai / where do I type X' = light up box X itself (not the next missing box).",
         "'kaha gaya / kya hua / story of' an invoice, gate pass or load = record_history, then tell its story with times "
         "and who did each step. With a void, refusal or reprint always give the reason typed.",
+        "'kitne exception aaye / exceptions kaise theek hue / pehle koi exception tha' = exceptions (all kinds, counts and "
+        "what happened next), not refusals.",
         "'gaya / gone / nikla / dispatched' on a date = find_invoices with state gone_out and date_basis dispatch.",
         "'sabse zyada / ranking / kaun kaun' = list the top 5 with their numbers, not only the first.",
         "Gibberish (random letters like 'asdfgh') or only emojis - NOT a real sentence like 'samajh nahi aa raha kya karna hai', which is the what-next case below: FIRST say you did not understand ('Samajh nahi aaya'), THEN offer "
