@@ -165,3 +165,64 @@ def test_long_tool_lists_reach_the_ai_cut_with_the_count_kept():
     out = agent._trim({"rows": list(range(50)), "nested": {"items": [{"x": i} for i in range(30)]}, "n": 50})
     assert len(out["rows"]) == agent.MAX_ROWS and out["rows_not_shown"] == 30
     assert len(out["nested"]["items"]) == agent.MAX_ROWS and out["nested"]["items_not_shown"] == 10 and out["n"] == 50
+
+
+# ---------------------------------------------------------------- fixes from the live bank on the test site (13 Dec)
+def test_our_history_note_never_shows_and_json_buttons_become_buttons(web, db, junior):
+    agent._test_provider = FakeProvider(script=[{"text": "Koi nahi mila.\nLOOKED UP: exceptions({\"date_to\": \"2026-12-11\"})\n"
+                                                 "```json\n{\"choices\": [{\"ask\": \"LR Pending list dikhao\", \"label\": \"LR Pending\"}]}\n```"}])
+    r = _ask(web("cfa.raipur"), "koi exception?")
+    assert "LOOKED UP" not in r["answer"] and "```" not in r["answer"] and "choices" not in r["answer"]
+    assert r["choices"] == [{"label": "LR Pending", "ask": "LR Pending list dikhao"}]
+
+
+def test_only_an_end_date_means_the_30_days_before_it(db):
+    from datetime import date
+    from app.osai.registry import REGISTRY, Context
+    u = db.scalar(select(User).where(User.username == "admin"))
+    ctx = Context(db=db, user=u, today=date(2026, 12, 13), screen={})
+    for tool in ("exceptions", "refusals"):
+        res = REGISTRY[tool].fn(ctx, date_to="2026-12-11")
+        assert (res["date_from"], res["date_to"]) == ("2026-11-11", "2026-12-11"), tool
+
+
+def test_everyday_words_and_near_sounds_are_not_names(db):
+    from app.models import Customer, Location, Transporter
+    loc = db.scalar(select(Location))
+    for code, name in (("BINA1", "BINA ENTERPRISES"), ("ARH1", "ARIHANT PHARMA")):
+        if not db.scalar(select(Customer).where(Customer.code == code)):
+            db.add(Customer(code=code, name=name, location_id=loc.id))
+    if not db.scalar(select(Transporter).where(Transporter.name == "ORIENT GOODS GARAGE")):
+        db.add(Transporter(code="ORG1", name="ORIENT GOODS GARAGE"))
+    db.commit()
+    st = Standins().load_names(db)
+    assert "bina gate scan" in st.mask_text("kal kaun se gate pass bina gate scan ke reh gaye")
+    assert "CUSTOMER_" in st.mask_text("Bina Enterprises ka maal")                 # the full name still hides
+    masked = st.mask_text("ओरिएंट वाले का रेट")
+    assert "TRANSPORTER_" in masked and st.real(masked.split()[0]).upper().startswith("ORIENT")   # an Orient, never ARIHANT
+
+
+def test_area_ranking_by_cartons(db):
+    from datetime import date
+    from app.osai.registry import REGISTRY, Context
+    u = db.scalar(select(User).where(User.username == "admin"))
+    res = REGISTRY["freight_summary"].fn(Context(db=db, user=u, today=date.today(), screen={}), group_by="area",
+                                         sort_by="cases", date_from="2020-01-01")
+    cases = [g["cases"] for g in res["groups"]]
+    assert cases == sorted(cases, reverse=True)
+
+
+def test_the_free_keys_minute_limit_gets_one_quiet_retry():
+    import httpx
+    from app.osai.providers import GeminiProvider
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(429, json={"error": {"message": "per minute"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}],
+                                         "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 1}})
+    p = GeminiProvider("k", "m", transport=httpx.MockTransport(handler))
+    p.retry_wait = 0
+    assert p.generate("s", [{"role": "user", "parts": [{"text": "hi"}]}], []).text == "ok" and len(calls) == 2

@@ -80,7 +80,9 @@ def _system(db, user, st: Standins, profile, question: str = "", screen: dict | 
              f"THE PERSON: level {level_of(user)}, CTDMS role {user.role.name}, depots this login may see: {depots}. "
              f"(CTDMS has these depots: {all_depots}. For a depot not in his list say his login cannot see it - "
              f"never that it is not in CTDMS.)",
-             f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists.",
+             f"DATA: CTDMS has records only from {first or 'no date yet'}; nothing before that exists. A 'which / koi / "
+             f"aisa koi' question with no date said = look over ALL of it (date_from {first or 'the first date'} to today), "
+             f"not only today.",
              "MENUS THIS PERSON CAN OPEN (send them only here; anything else needs someone else's login): "
              + "; ".join(f"{g} › {label} ({url})" for g, items in nav_for(user) for label, url, _i in items),
              "LANGUAGE: a QUESTION in Hindi script comes with READ AS (the same words in English letters). If READ AS is "
@@ -282,6 +284,10 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
         return {"ok": False, "status": err.kind, "answer": msg, "conversation_id": conv.id, "action_id": q.id}
 
     text, text_steps = _steps_from_text(text)
+    text, text_choices = _choices_from_text(text)
+    if text_choices and not choices:                     # buttons written as JSON in the answer: make them buttons
+        choices = text_choices
+        flags.append("choices_from_text")
     if text_steps and not steps:
         steps = REGISTRY["show_steps"].fn(ctx, steps=text_steps)["_steps"]
         flags.append("steps_from_text")
@@ -335,6 +341,7 @@ def ask(db, user, question: str, screen: dict | None = None, *, picture: str | N
 
 
 CALL_TEXT = re.compile(r"<call:[^>]*>?.*$", re.S)                  # a tool call the model wrote as text
+LOOKED_NOTE = re.compile(r"\n?\s*LOOKED UP:.*$", re.M)          # our history note, copied into an answer
 ELEMENT_ID = re.compile(r"\s*\(?\*{0,2}`?\be\d{1,3}\b`?\*{0,2}\)?(?=[\s.,:;)]|$)")   # screen ids (e12) are for show_steps only
 
 
@@ -356,6 +363,24 @@ def _steps_from_text(text: str) -> tuple[str, list]:
             return ""
         return m.group(0)
     return JSON_BLOCK.sub(take, text or ""), found
+
+
+def _choices_from_text(text: str) -> tuple[str, list]:
+    """A ```json {"choices": [...]}``` block the model wrote into the answer: take it out, return it as buttons."""
+    found = []
+
+    def take(m):
+        try:
+            data = json.loads(m.group(1))
+        except ValueError:
+            return m.group(0)
+        items = data.get("choices") if isinstance(data, dict) else None
+        if isinstance(items, list) and all(isinstance(x, dict) and (x.get("label") or x.get("ask")) for x in items):
+            found.extend({"label": str(x.get("label") or x.get("ask"))[:60], "ask": str(x.get("ask") or x.get("label"))[:300]}
+                         for x in items[:6])
+            return ""
+        return m.group(0)
+    return re.sub(r"```(?:json)?\s*(\{.*?\})\s*```", take, text or "", flags=re.S).strip(), found
 
 
 LEAD_JUNK = re.compile(r"^[\u0600-\u06FF\u0750-\u077F#~`|\s]+")   # stray characters some answers start with
@@ -401,7 +426,7 @@ def _as_typed(name_with_tokens: str, question: str, real=lambda t: None) -> str 
 
 def _clean(text: str) -> str:
     """Drop what the model must not show the person: tool calls written as text and screen element ids."""
-    text = ELEMENT_ID.sub("", CALL_TEXT.sub("", text or "")).strip()
+    text = ELEMENT_ID.sub("", CALL_TEXT.sub("", LOOKED_NOTE.sub("", text or ""))).strip()
     return LEAD_JUNK.sub("", text)
 
 

@@ -55,6 +55,7 @@ class GeminiProvider:
 
     def __init__(self, key: str, model: str, timeout: float = 45.0, transport=None):
         self.key, self.model, self.timeout, self.transport = key, model, timeout, transport
+        self.retry_wait = 6.0
 
     def generate(self, system: str, contents: list[dict], tools: list) -> Reply:
         body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents}
@@ -62,7 +63,7 @@ class GeminiProvider:
             body["tools"] = [{"functionDeclarations": [
                 {"name": t.name, "description": t.description, "parametersJsonSchema": t.params} for t in tools]}]
         r = None
-        for attempt in range(2):            # Google's own short outages (500/502/503/504): one quiet retry
+        for attempt in range(2):            # Google's short outages (5xx) and the per-minute limit (429): one quiet retry
             try:
                 with httpx.Client(timeout=self.timeout, transport=self.transport) as c:
                     r = c.post(self.URL.format(model=self.model), json=body,
@@ -71,9 +72,9 @@ class GeminiProvider:
                 raise ProviderError("NETWORK", "The AI took too long to answer") from e
             except httpx.HTTPError as e:
                 raise ProviderError("NETWORK", "No connection to the AI") from e
-            if r.status_code not in (500, 502, 503, 504) or attempt:
+            if r.status_code not in (429, 500, 502, 503, 504) or attempt:
                 break
-            time.sleep(2)
+            time.sleep(self.retry_wait if r.status_code == 429 else 2)   # 429: the free key's per-minute limit
         why = _google_reason(r)
         if r.status_code == 429:
             raise ProviderError("BUSY", f"The free AI limit is reached for now ({why})")

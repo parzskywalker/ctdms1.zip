@@ -183,14 +183,16 @@ GROUPS = {"principal": "company-freight", "customer": "customer-freight", "trans
 @register("freight_summary",
           "Transport cost (freight) totals, grouped by principal, transporter, area, customer, day or month, for a date "
           "range (default: this month). Same numbers as the CTDMS reports (Company-wise etc., invoice date). Use it for "
-          "'kitna bhada / kharcha laga'. Rankings (most / least) come already sorted.",
+          "'kitna bhada / kharcha laga' and 'sabse zyada carton kahan gaye'. Rankings come already sorted: by freight, "
+          "or by cases with sort_by=cases.",
           {"type": "object", "properties": {
               "group_by": {"type": "string", "enum": ["principal", "transporter", "area", "customer", "day", "month"]},
+              "sort_by": {"type": "string", "enum": ["freight", "cases"]},
               **DATE_PROPS,
               "principal": {"type": "string"}, "transporter": {"type": "string"}, "area": {"type": "string"},
               "customer": {"type": "string"}}})
 def freight_summary(ctx: Context, group_by="principal", date_from=None, date_to=None, principal=None, transporter=None,
-                    area=None, customer=None):
+                    area=None, customer=None, sort_by="freight"):
     from app.services import reports as rp
     db, user = ctx.db, ctx.user
     today = ctx.today or date.today()
@@ -210,7 +212,7 @@ def freight_summary(ctx: Context, group_by="principal", date_from=None, date_to=
     joins = {"principal": [Company], "customer": [Customer], "area": [(Location, Invoice.location_id == Location.id)],
              "transporter": [(Transporter, Invoice.transporter_id == Transporter.id)], "day": [], "month": []}[g]
     rows = rp._grouped(db, user, f, [("k", keycol)], joins)
-    rows.sort(key=lambda r: (r["freight"] or 0), reverse=True)
+    rows.sort(key=lambda r: (r["boxes"] or 0) if sort_by == "cases" else (r["freight"] or 0), reverse=True)
     label = {"principal": "principal", "customer": "customer", "transporter": "transporter", "area": "area",
              "day": "date", "month": "month"}[g]
     groups = [{"rank": i + 1, label: (r["k"].isoformat() if isinstance(r["k"], date) else r["k"]),
@@ -491,7 +493,9 @@ SCAN_WORDS = {"INVALID": "not a CTDMS carton code", "TRAINING": "training label"
 def refusals(ctx: Context, date_from=None, date_to=None, invoice_no=None):
     db, user = ctx.db, ctx.user
     today = ctx.today or date.today()
-    a, b = _d(date_from) or today, _d(date_to) or _d(date_from) or today
+    b0 = _d(date_to)
+    a = _d(date_from) or ((b0 - timedelta(days=30)) if b0 else today)   # only an end date: the 30 days before it
+    b = b0 or a
     stmt = (select(CaseScan, DispatchCase, Invoice).join(DispatchCase, DispatchCase.id == CaseScan.case_id, isouter=True)
             .join(Invoice, Invoice.id == DispatchCase.invoice_id, isouter=True)
             .where(CaseScan.scanned_at >= _utc(a), CaseScan.scanned_at <= _utc(b, end=True),
@@ -542,8 +546,9 @@ def _hm(dt: datetime, ref: datetime | None = None) -> str:
 def exceptions(ctx: Context, date_from=None, date_to=None, kind=None, invoice_no=None, only_open=False):
     db, user = ctx.db, ctx.user
     today = ctx.today or date.today()
-    a = _d(date_from) or today
-    b = _d(date_to) or a
+    b0 = _d(date_to)
+    a = _d(date_from) or ((b0 - timedelta(days=30)) if b0 else today)   # 'before this' gives only an end date
+    b = b0 or a
     if b < a:
         a, b = b, a
     if kind and kind not in EXC_TYPES:

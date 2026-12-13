@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
+from difflib import SequenceMatcher
 
 from sqlalchemy import select
 
@@ -22,6 +23,11 @@ PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9](?:[ -]?\d){9}(?!\d)")   # a
 GSTIN_RE = re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b")
 
 # words that do not identify a party on their own ("GUDDA TRANSPORT" is found by "gudda")
+# v1.11: everyday Hindi / English words never hide as a name on their own ("bina gate scan" is not BINA ENTERPRISES).
+EVERYDAY = {"BINA", "SAB", "SABHI", "KAL", "AAJ", "MAAL", "MAL", "GAADI", "GADI", "NAYA", "NAYE", "PURANA", "BADA",
+            "CHHOTA", "ACHHA", "SAHI", "GALAT", "KAAM", "PAISA", "BILL", "RATE", "CASE", "CASES", "LABEL", "SCAN",
+            "LOAD", "PASS", "TODAY", "ALL", "BEST", "GOOD", "FAST", "QUICK", "STAR", "KING", "PRIME", "TOP", "ONE",
+            "FIRST", "LIFE", "CARE", "HEALTH", "WELL", "JALDI", "ABHI", "PEHLE", "BAAD", "WAPAS", "TEZ", "SAATH"}
 GENERIC = {"TRANSPORT", "TRANSPORTS", "CARRIER", "CARRIERS", "ROADLINES", "ROADWAYS", "LOGISTICS", "GARAGE", "GAREG",
            "GOODS", "CARGO", "MOVERS", "PACKERS", "EXPRESS", "SERVICE", "SERVICES", "MEDICAL", "MEDICALS", "MEDICOSE",
            "MEDICOS", "MEDICINE", "MEDICINES", "AGENCY", "AGENCIES", "STORE", "STORES", "PHARMA", "PHARMACY",
@@ -113,9 +119,9 @@ class Standins:
             if not core:
                 continue          # only generic words ("Administrator", "Local Auto"): not a name to hide
             for pat in {k, core}:
-                if len(pat) >= 3 and (pat == k or pat not in places):
+                if len(pat) >= 3 and (pat == k or pat not in places) and not (" " not in pat and pat in EVERYDAY):
                     self.names.append((pat, kind, name))
-            if words and len(words[0]) >= 4 and words[0] not in GENERIC and words[0] not in places:
+            if words and len(words[0]) >= 4 and words[0] not in GENERIC | EVERYDAY and words[0] not in places:
                 firsts.setdefault(words[0], set()).add((kind, name))
         for w, owners in firsts.items():
             if len(owners) == 1:                       # a first word that belongs to one party only
@@ -142,8 +148,9 @@ class Standins:
                     if size == 1 and len(skeleton(latin(typed))) < 3:
                         continue                     # "में", "डेट": too short to be anybody's name
                     for pat, kind, name in self.names:
-                        if size == 1 and (len(pat) < 5 or " " in pat or skeleton(latin(typed)) != skeleton(pat)):
-                            continue                 # one word: only an exact sound match ("इंग्लिश" is never BENGAL)
+                        if size == 1 and (len(pat) < 5 or " " in pat or skeleton(latin(typed)) != skeleton(pat)
+                                          or SequenceMatcher(None, latin(typed).lower(), pat.lower()).ratio() < 0.75):
+                            continue                 # one word: same sounds AND close spelling ("ओरिएंट" is not ARIHANT)
                         if len(pat.split()) == size and same_name(typed, pat):
                             found = (chunk[0][0], chunk[-1][1], kind, name)
                             break
