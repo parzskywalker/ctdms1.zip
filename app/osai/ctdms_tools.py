@@ -524,6 +524,7 @@ EXC_TYPES = {"scan_refused": "Carton scan refused", "dispatch_exception": "Dispa
              "invoice_exception": "Invoice problem", "gate_refused": "Gate pass / gate-out refused",
              "lr_missing": "Gone out, LR number missing"}
 _OK_SCANS = ("OK", "GONE_OUT", "PAWATI_OK")
+VEHICLE_IN_TEXT = re.compile(r"\b[A-Z]{2}\s*-?\s*\d{1,2}\s*-?\s*[A-Z]{0,3}\s*-?\s*\d{3,4}\b")   # CG04 MN 9750
 _NOT_EXCEPTIONS = ("GARAGE_CHANGE", "INVOICE_FIX")        # record fixes kept in the same table, not exceptions
 
 
@@ -627,7 +628,10 @@ def exceptions(ctx: Context, date_from=None, date_to=None, kind=None, invoice_no
                 nxt, open_ = f"decided by {who or 'depot manager'}; gate pass not gone out yet", True
             else:
                 nxt, open_ = f"decided by {who or 'depot manager'}", False
-            add(to_local(ex.created_at), "dispatch_exception", ex.label, who, inv, sl, ex.reason, nxt, open_,
+            label = ex.label
+            if ex.kind == "URGENT_TRIP" and VEHICLE_IN_TEXT.search((ex.reason or "").upper()):
+                label += " - MISTAKE: a vehicle number was typed in the urgent-reason box (it belongs in Vehicle no)"
+            add(to_local(ex.created_at), "dispatch_exception", label, who, inv, sl, ex.reason, nxt, open_,
                 f"/gatepass/{sl.id}" if sl else (f"/invoices/{inv.id}" if inv else "/gatepass"))
 
     # 3. invoices that carry an exception code (open while the code is set)

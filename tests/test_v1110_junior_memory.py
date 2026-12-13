@@ -226,3 +226,34 @@ def test_the_free_keys_minute_limit_gets_one_quiet_retry():
     p = GeminiProvider("k", "m", transport=httpx.MockTransport(handler))
     p.retry_wait = 0
     assert p.generate("s", [{"role": "user", "parts": [{"text": "hi"}]}], []).text == "ok" and len(calls) == 2
+
+
+def test_urgent_trips_with_a_vehicle_number_as_the_reason_are_named_a_mistake(db):
+    from datetime import date
+    from app.models import DispatchException
+    from app.osai.registry import REGISTRY, Context
+    u = db.scalar(select(User).where(User.username == "admin"))
+    db.add(DispatchException(kind="URGENT_TRIP", reason="CG04 MN 9750", user_id=u.id))
+    db.add(DispatchException(kind="URGENT_TRIP", reason="hospital order, labels later", user_id=u.id))
+    db.commit()
+    res = REGISTRY["exceptions"].fn(Context(db=db, user=u, today=date.today(), screen={}), kind="dispatch_exception")
+    marked = [c for c in res["items"] if "MISTAKE" in c["label"]]
+    assert len(marked) == 1 and marked[0]["why"] == "CG04 MN 9750"
+
+
+def test_hiding_names_is_fast_with_thousands_of_names():
+    import time
+    st = Standins()
+    st.names = [(f"NAME{i} PARTY{i}", "CUSTOMER", f"NAME{i} PARTY{i}") for i in range(3000)]
+    t = time.monotonic()
+    for _ in range(200):
+        st.mask_text("label not printed yet (at loading) for name17 party17")
+    assert time.monotonic() - t < 1.0
+    assert "CUSTOMER_" in st.mask_text("name17 party17 ka maal")
+
+
+def test_markdown_ask_links_become_buttons():
+    text, ch = agent._choices_from_text("Pata nahi.\n\n- [Ask about pending LRs](ask: 'LR Pending ki list dikhao')\n"
+                                        "- [Check TBB](ask: 'TBB left to pay dikhao')")
+    assert text == "Pata nahi." and ch == [{"label": "Ask about pending LRs", "ask": "LR Pending ki list dikhao"},
+                                           {"label": "Check TBB", "ask": "TBB left to pay dikhao"}]

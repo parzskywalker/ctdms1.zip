@@ -380,7 +380,13 @@ def _choices_from_text(text: str) -> tuple[str, list]:
                          for x in items[:6])
             return ""
         return m.group(0)
-    return re.sub(r"```(?:json)?\s*(\{.*?\})\s*```", take, text or "", flags=re.S).strip(), found
+    text = re.sub(r"```(?:json)?\s*(\{.*?\})\s*```", take, text or "", flags=re.S)
+
+    def link(m):                                     # "- [LR Pending](ask: 'LR Pending dikhao')"
+        found.append({"label": m.group(1).strip()[:60], "ask": m.group(2).strip()[:300]})
+        return ""
+    text = re.sub(r"^[ \t]*[-*\u2022]?[ \t]*\[([^\]\n]{1,60})\]\(ask:\s*['\"]?([^'\")\n]{1,300})['\"]?\)[ \t]*$", link, text, flags=re.M)
+    return text.strip(), found[:6]
 
 
 LEAD_JUNK = re.compile(r"^[\u0600-\u06FF\u0750-\u077F#~`|\s]+")   # stray characters some answers start with

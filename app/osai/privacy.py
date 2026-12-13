@@ -163,6 +163,20 @@ class Standins:
                     i += 1
         return hits
 
+    def _index(self) -> dict:
+        """Names by their first word (longest first). v1.11: one regex per name per text took 0.16 s a text with
+        live's ~2,500 names - 8-16 s per answer; a word look-up is instant."""
+        if getattr(self, "_idx_n", -1) != len(self.names):
+            idx: dict[str, list] = {}
+            for pat, kind, name in self.names:
+                toks = pat.split()
+                if toks:
+                    idx.setdefault(toks[0], []).append((toks, kind, name))
+            for v in idx.values():
+                v.sort(key=lambda x: -len(x[0]))
+            self._idx, self._idx_n = idx, len(self.names)
+        return self._idx
+
     def mask_text(self, text: str) -> str:
         if not text:
             return text or ""
@@ -172,11 +186,17 @@ class Standins:
         out = AMOUNT_RE.sub(lambda m: self.token("AMOUNT", m.group(0)), out)
         out = PHONE_RE.sub(lambda m: self.token("PHONE", m.group(0)), out)
         up = out.upper()
-        spans = []
-        for pat, kind, name in self.names:
-            for m in re.finditer(r"(?<![A-Z0-9])" + re.escape(pat).replace(r"\ ", r"[^A-Z0-9]+") + r"(?![A-Z0-9])", up):
-                if not any(a < m.end() and m.start() < b for a, b, _ in spans):
-                    spans.append((m.start(), m.end(), self.token(kind, name)))
+        words = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"[A-Z0-9]+", up)]
+        idx, spans, i = self._index(), [], 0
+        while i < len(words):                   # left to right; at each word the longest name that starts there
+            for toks, kind, name in idx.get(words[i][2], ()):
+                n = len(toks)
+                if i + n <= len(words) and all(words[i + j][2] == toks[j] for j in range(1, n)):
+                    spans.append((words[i][0], words[i + n - 1][1], self.token(kind, name)))
+                    i += n
+                    break
+            else:
+                i += 1
         for a, b, tok in sorted(spans, reverse=True):
             out = out[:a] + tok + out[b:]
         return out
