@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.11.1 - Small fixes: LR, urgent box, Pawati per sheet, label style, LR company filter (16 Dec)
+- One LR = one customer: typing one LR number for invoices of several customers at once is refused ("These invoices are for N customers - enter one LR per customer"); one customer's invoices together stay allowed.
+- Urgent single trip: a reason that is only a vehicle number is refused ("This is a vehicle number - put it in Vehicle no ...").
+- Garage Pawati print: 2 / 4 / 6 / 8 slips per A4 (8 by default, remembered on the PC), every field kept.
+- Case label style per depot (Administration › Case Label Style, Depot Manager or Administrator, audited): Tulsyan or Plain top, English or Hindi words, same layout. Hindi names written automatically by sound; Masters customer / area / transporter get a "Hindi name" box to correct them (migration 0030).
+- LR pending: company filter beside the transporter filter; both kept after saving.
+- `ctdms flag-word-lrs --transporter "Local raipur" [--apply]`: lists LR numbers that are only a word; with --apply ticks the transporter No LR and writes an LR_FLAGGED Audit-log entry per invoice (LRs are kept, not cleared).
+- Test 09 (missing rate) no longer depends on which tests ran before it.
+
 ## 1.11.0 - CTDMS Junior 2.0 step 1: memory, signals, faster answers, exceptions (13 Dec)
 - Memory (osai_cases, migration 0029): every answer is kept as a case with neutral stand-ins (<CUSTOMER>, never a real name), the look-ups used, time and a score. Signals: 👍/👎, "Isse ho gaya ✔", "Galat hai" (the person types the right answer), and silent ones (same question again within 2 minutes, panel closed straight after, guided steps followed to "Ho gaya").
 - Owner approval: Administration › CTDMS Junior (AI) › "Junior wants to learn" lists corrections and answers that clearly worked; only APPROVED cases are shown to the AI (as worked examples), and "Stop using" takes one back. A fact confirmed by staff now waits switched off until the owner switches it on.

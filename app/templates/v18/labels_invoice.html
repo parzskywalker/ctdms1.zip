@@ -32,6 +32,8 @@
   .case { font-size: 30pt; text-align: center; }
   {% endif %}
   @page { size: {{ w }}mm {{ h }}mm; margin: 0; }
+  .label.hi { font-family: "Nirmala UI", "Noto Sans Devanagari", Mangal, Arial, sans-serif; }  /* v1.11.1 Hindi labels */
+  .label.hi .cust { line-height: 1.4; max-height: 2.85em; } .label.hi .area, .label.hi .inv, .label.hi .top { line-height: 1.4; }  /* matras not cut */
   @media print { .bar, .confirm { display: none !important; } }
   @media screen { .label { border: 1px dashed #999; margin: 6px; } }
 </style>
@@ -48,11 +50,11 @@
   <button name="result" value="FAILED" formnovalidate>No - print again (N)</button>
 </form>
 {% for r in rows %}{% set c = r.case %}
-<div class="label">
-  <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org }}</span>{% endif %}<span class="date">{{ today.strftime('%d-%m-%Y') }}</span></div>
-  <div class="cust">{{ r.customer.name }}</div>
-  <div class="area">{{ r.location.name if r.location else '' }}</div>
-  <div class="inv">Inv {{ r.inv_text }} <span class="meta">· {{ r.company_codes }}</span></div>
+<div class="label{{ ' hi' if r.hindi }}">
+  <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org|hindi if r.hindi else org }}</span>{% endif %}<span class="date">{{ today.strftime('%d-%m-%Y') }}</span></div>
+  <div class="cust">{{ r.cust_name }}</div>
+  <div class="area">{{ r.area_name }}</div>
+  <div class="inv">{{ 'बिल नं.' if r.hindi else 'Inv' }} {{ r.inv_text }} <span class="meta">· {{ r.company_codes }}</span></div>
   <div class="row"><div class="bc">{{ c.case_code|barcode_svg }}<div class="code">{{ c.case_code }}</div></div><div class="case">{{ c.seq_in_invoice }} / {{ totals[r.invoice.id] }}</div></div>
 </div>
 {% endfor %}

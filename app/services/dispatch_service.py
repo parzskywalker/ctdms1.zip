@@ -43,7 +43,7 @@ from app.services.invoice_service import refresh_status
 from app.services.scope import can_see_invoice
 from app.services.utils import (
     fiscal_year, local_now, local_today, money, next_sequence, norm_vehicle, parse_date, parse_decimal, parse_int,
-    parse_time, safe_int, vehicle_looks_valid,
+    parse_time, safe_int, vehicle_looks_valid, VEHICLE_RE, BH_VEHICLE_RE,
 )
 from app.services import context
 
@@ -284,6 +284,8 @@ def plan_gatepass(db: Session, user: User | None, invs: list[Invoice], req: Gate
         problems.append("Only the Depot Manager can make an urgent single trip")
     elif urgent and len(urgent) < 5:
         problems.append("Give the reason for the urgent single trip (at least 5 characters)")
+    elif urgent and (VEHICLE_RE.match(norm_vehicle(urgent) or "") or BH_VEHICLE_RE.match(norm_vehicle(urgent) or "")):
+        problems.append("This is a vehicle number - put it in Vehicle no, and write why the trip is urgent here.")
     if cross_company and not req.group_cross_company:
         problems.append(f"These invoices belong to different companies ({', '.join(company_codes)}). Tick \"Group across "
                         "companies\" to put them on one gatepass on purpose, or make one gatepass per company")
@@ -932,6 +934,9 @@ def set_lr(db: Session, user: User, invs: list[Invoice], lr_no: str | None, lr_d
             raise BusinessError(f"LR of invoice {inv.invoice_no} cannot be changed: {why}")
         if inv.status not in (S.SLIP_GENERATED, S.SLIP_PRINTED, S.DISPATCHED):
             raise BusinessError(f"Invoice {inv.invoice_no} is not on a gatepass yet")
+    n_cust = len({i.customer_id for i in invs})
+    if lr and n_cust > 1:
+        raise BusinessError(f"These invoices are for {n_cust} customers - enter one LR per customer.")
     trs_ids = {i.transporter_id for i in invs}
     if lr and len(trs_ids) == 1:
         dup = _lr_conflict(db, lr, next(iter(trs_ids)), invs)

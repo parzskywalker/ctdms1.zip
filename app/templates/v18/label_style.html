@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><h1>Case label style</h1><div class="sub">What the case labels of each depot show. Hindi names are written automatically from the English name; correct a wrong one in Masters (the "Hindi name" box of the customer, area or transporter). Every change is audited.</div></div></div>
+<form method="post" action="/settings/label-style">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <div class="card flush"><div class="table-wrap"><table class="data compact">
+    <thead><tr><th>Depot</th><th>Label style</th></tr></thead>
+    <tbody>
+    {% for f in cfas %}
+      <tr><td><b>{{ f.name }}</b><div class="small muted mono">{{ f.code }}</div></td>
+        <td><select name="style_{{ f.id }}" style="max-width:360px" {% if loop.first %}autofocus{% endif %}>{% for k, label in styles %}<option value="{{ k }}" {% if (f.label_style or 'EN') == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></td></tr>
+    {% else %}<tr><td colspan="2" class="empty">No depot in your scope.</td></tr>{% endfor %}
+    </tbody>
+  </table></div></div>
+  <div class="card"><div class="small">
+    <b>Tulsyan</b>: logo and firm name on top, as today. · <b>Plain</b>: no logo, no firm name.
+    <b>English</b>: as today. · <b>Hindi</b>: customer, area, transporter and firm name in Hindi, the same layout; invoice
+    numbers, gate pass number, company code and barcode stay as they are. An invoice marked Plain always prints Plain.
+  </div></div>
+  {% if cfas %}<div class="sticky-bar"><button class="btn btn-primary" type="submit" data-key="F6">Save (F6)</button></div>{% endif %}
+</form>
+{% endblock %}

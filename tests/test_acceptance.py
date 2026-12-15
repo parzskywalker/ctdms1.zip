@@ -70,13 +70,27 @@ def test_08_automatic_boxwise_freight(api):
 
 
 # 9 --------------------------------------------------------------------------------------------------
-def test_09_missing_rate_exception_blocks_dispatch(api):
-    a = api("admin")
-    inv = make_invoice(a, company="COC", cfa="RPR", customer="C-SUN01", boxes=15)  # Company C has no Korba rate
-    assert inv["status"] == "RATE_MISSING"
-    assert inv["transportation_expense"] is None and inv["rate_per_box"] is None
-    r = a.post(f"/api/v1/invoices/{inv['id']}/verify")
-    assert r.status_code == 400 and "rate missing" in r.json()["detail"].lower()
+def test_09_missing_rate_exception_blocks_dispatch(api, db):
+    # independent of test order: other tests may have approved a Company C rate, so park any such rate for this test
+    coc = db.scalar(select(Company).where(Company.code == "COC"))
+    parked = db.scalars(select(FreightRate).where(FreightRate.company_id == coc.id,
+                                                  FreightRate.status == RateStatus.APPROVED)).all()
+    ids = [r.id for r in parked]
+    for r in parked:
+        r.status = RateStatus.INACTIVE
+    db.commit()
+    try:
+        a = api("admin")
+        inv = make_invoice(a, company="COC", cfa="RPR", customer="C-SUN01", boxes=15)  # Company C has no rate now
+        assert inv["status"] == "RATE_MISSING"
+        assert inv["transportation_expense"] is None and inv["rate_per_box"] is None
+        r = a.post(f"/api/v1/invoices/{inv['id']}/verify")
+        assert r.status_code == 400 and "rate missing" in r.json()["detail"].lower()
+    finally:
+        db.expire_all()
+        for r in db.scalars(select(FreightRate).where(FreightRate.id.in_(ids))).all():
+            r.status = RateStatus.APPROVED
+        db.commit()
 
 
 # 10 -------------------------------------------------------------------------------------------------

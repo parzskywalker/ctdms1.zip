@@ -94,6 +94,7 @@ MASTERS: dict[str, MasterDef] = {
     "customers": MasterDef("customers", Customer, "Customer Master", "Customer", [
         F("code", "Customer code (central)", required=True, list=True, upper=True),
         F("name", "Customer / Party name", required=True, list=True),
+        F("name_hi", "Hindi name (case labels)", help="Blank = written automatically from the name. Type it here to correct a wrong one."),
         F("party_type", "Customer type", "select", options="ctype", required=True, list=True,
           help="From Master Settings > Customer Types"),
         F("marking", "Recognition code", list=True, upper=True,
@@ -117,6 +118,7 @@ MASTERS: dict[str, MasterDef] = {
     "locations": MasterDef("locations", Location, "Location / Route Master", "Location", [
         F("code", "Location code", required=True, list=True, upper=True),
         F("name", "Location name", required=True, list=True),
+        F("name_hi", "Hindi name (case labels)", help="Blank = written automatically from the name. Type it here to correct a wrong one."),
         F("state", "State", list=True), F("city", "City", list=True), F("pincode", "PIN code", list=True),
         F("route", "Route", list=True), F("zone", "Zone", list=True),
         F("distance_km", "Distance (km, optional)", "decimal", list=True),
@@ -125,6 +127,7 @@ MASTERS: dict[str, MasterDef] = {
     "transporters": MasterDef("transporters", Transporter, "Transporter Master (regular / long-distance)", "Transporter", [
         F("code", "Transporter code", required=True, list=True, upper=True),
         F("name", "Transporter name", required=True, list=True),
+        F("name_hi", "Hindi name (case labels)", help="Blank = written automatically from the name. Type it here to correct a wrong one."),
         F("contact_person", "Contact person", list=True), F("mobile", "Mobile number", list=True),
         F("email", "Email", "email"), F("address", "Address", "textarea"), F("state", "State"), F("city", "City"),
         F("gstin", "GST number", upper=True, list=True), F("pan", "PAN", upper=True),

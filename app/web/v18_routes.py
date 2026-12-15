@@ -16,12 +16,12 @@ from app.models import (
     CaseGroup, CaseScan, CaseStatus, DispatchCase, DispatchException, DispatchSlip, Invoice, InvoiceStatus, User, utcnow,
 )
 from app.models.pawati import GaragePawati, PawatiStatus
-from app.security.auth import csrf_protect, require
+from app.security.auth import csrf_protect, require, require_any
 from app.services import audit
 from app.services import case_service as cs
 from app.services import settings_service as cfg
 from app.services.errors import BusinessError
-from app.services.scope import apply_invoice_scope, apply_slip_scope, can_see_invoice
+from app.services.scope import apply_invoice_scope, apply_slip_scope, can_see_invoice, visible_cfas
 from app.services.storage import upload_dir
 from app.services.utils import safe_int
 from app.web.templating import flash, get_form, redirect, render, templates
@@ -384,3 +384,33 @@ def exceptions_log(request: Request, db: Session = Depends(get_db), user: User =
             if (e.invoice and can_see_invoice(user, e.invoice)) or
             (e.slip and db.scalar(apply_slip_scope(select(DispatchSlip.id), user).where(DispatchSlip.id == e.slip_id)))]
     return render(request, "v18/exceptions_log.html", {"title": "Dispatch Exceptions", "rows": rows})
+
+
+# ----------------------------------------------------------------------------- v1.11.1 case label style per depot
+LABEL_STYLES = [("EN", "Tulsyan + English (as before)"), ("HI", "Tulsyan + Hindi"),
+                ("PEN", "Plain + English"), ("PHI", "Plain + Hindi")]
+
+
+@router.get("/settings/label-style")
+def label_style_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require_any("admin.settings", "load.plan"))):
+    return render(request, "v18/label_style.html", {"title": "Case label style", "cfas": visible_cfas(db, user),
+                                                    "styles": LABEL_STYLES})
+
+
+@router.post("/settings/label-style")
+def label_style_save(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                     user: User = Depends(require_any("admin.settings", "load.plan"))):
+    valid, n = {k for k, _ in LABEL_STYLES}, 0
+    for cfa in visible_cfas(db, user):   # only depots in the user's scope: Narendra Bhaiya his own, admins any
+        new = form.get(f"style_{cfa.id}")
+        if new is None or new == (cfa.label_style or "EN"):
+            continue
+        if new not in valid:
+            raise BusinessError("Unknown label style")
+        audit.log(db, user, "LABEL_STYLE_CHANGED", "DISPATCH", record_type="CFA", record_id=cfa.id, ref=cfa.code,
+                  field="label_style", old=cfa.label_style or "EN", new=new)
+        cfa.label_style = new
+        n += 1
+    db.commit()
+    flash(request, f"Case label style changed for {n} depot(s)." if n else "No changes.", "success" if n else "info")
+    return redirect("/settings/label-style")

@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.security.auth import csrf_token
 from app.services.exporters import display
+from app.services.hindi import to_hindi
 from app.services.scope import visible_cfas, visible_companies, visible_customers, visible_locations
 from app.services.utils import fmt_date, fmt_dt, fmt_int, fmt_money, fmt_time, fy_start, local_today
 
@@ -83,7 +84,7 @@ def _barcode_svg(text):
 env.filters.update(money=fmt_money, kpi_money=_kpi_money, int=fmt_int, date=fmt_date, dt=fmt_dt, time=fmt_time, pct=_pct, rate=_rate,
                    status_label=lambda s: InvoiceStatus.LABELS.get(s, (s or "").replace("_", " ").title()),
                    level_label=lambda s: RateLevel.LABELS.get(s, s or "—"), display=display, jsdata=_tojson,
-                   barcode_svg=_barcode_svg)
+                   barcode_svg=_barcode_svg, hindi=to_hindi)
 def _asset_tag() -> str:
     """Version + a fingerprint of the stylesheet and scripts: browsers fetch fresh files whenever they change, even
     without a new version number (v1.9.2 - staff never see an old look or old keys after an update)."""
@@ -191,6 +192,7 @@ NAV = [
         ("Roles", "/admin/roles", "admin.roles", "shield"),
         ("System Settings", "/admin/settings", "admin.settings", "cog"),
         ("Pawati Numbering", "/admin/pawati", "admin.settings", "cog"),
+        ("Case Label Style", "/settings/label-style", "admin.settings|load.plan", "cog"),  # v1.11.1 Hindi on labels
         ("Audit Log", "/reports/audit", "audit.view", "history"),
         ("Integration Settings", "/admin/integrations", "admin.integrations", "plug"),
         ("CTDMS Junior (AI)", "/osai", "ai.admin", "cog"),

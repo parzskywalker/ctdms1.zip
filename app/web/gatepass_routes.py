@@ -29,6 +29,7 @@ from app.services import eligibility_service as es
 from app.services import settings_service as cfg
 from app.services import transporter_rate_service as trs
 from app.services.errors import BusinessError
+from app.services.hindi import to_hindi
 from app.services.pdf_service import dispatch_slips_pdf
 from app.services.scope import apply_invoice_scope, apply_slip_scope, can_see, can_see_invoice, visible_cfas
 from app.services.utils import local_now, local_today, parse_date, parse_time, safe_int
@@ -479,6 +480,7 @@ def _case_labels(request: Request, db: Session, user: User, slip: DispatchSlip):
     return templates.TemplateResponse(request, "gatepass/labels_cases.html", {
         "request": request, "slip": slip, "rows": cs.label_rows(db, slip, chosen), "show": show, "total": len(allc),
         "pending": len(pending), "carrier": carrier, "org": cfg.get(db, "org.name"), "logo": cfg.get(db, "org.logo_url"),
+        "carrier_hi": (slip.transporter.name_hi if slip.transporter else None) or to_hindi(carrier),  # v1.11.1
         "pos": pos,
         "sheet": qp.get("sheet") == "a4", "w": cfg.get(db, "labels.width_mm") or 100,
         "h": cfg.get(db, "labels.height_mm") or 100, "reprint": show == "all" or any(
@@ -711,12 +713,19 @@ def gate_exception(slip_id: int, request: Request, form=Depends(get_form), db: S
 
 @router.get("/gatepass/lr-pending")
 def lr_pending(request: Request, db: Session = Depends(get_db), user: User = Depends(require("dispatch.view"))):
+    from app.services.scope import visible_companies
     tid = safe_int(request.query_params.get("transporter_id"))
+    companies = visible_companies(db, user)
+    cid = safe_int(request.query_params.get("company_id"))
+    if cid not in {c.id for c in companies}:
+        cid = None  # outside the user's scope: ignore, never widen the list
     stmt = apply_invoice_scope(select(Invoice), user).where(
         Invoice.status.in_([S.SLIP_GENERATED, S.SLIP_PRINTED, S.DISPATCHED]), Invoice.lr_no.is_(None),
         Invoice.transporter_id.isnot(None), Invoice.transporter_id.notin_(select(Transporter.id).where(Transporter.no_lr.is_(True))))
     if tid:
         stmt = stmt.where(Invoice.transporter_id == tid)
+    if cid:
+        stmt = stmt.where(Invoice.company_id == cid)
     invs = list(db.scalars(stmt.order_by(Invoice.dispatch_date, Invoice.dispatch_no).limit(1000)))
     rows: OrderedDict = OrderedDict()
     for inv in invs:
@@ -729,6 +738,7 @@ def lr_pending(request: Request, db: Session = Depends(get_db), user: User = Dep
     today = local_today()
     return render(request, "gatepass/lr_pending.html", {
         "title": "LR pending", "rows": list(rows.values()), "today": today, "tid": tid,
+        "companies": companies, "cid": cid,
         "transporters": list(db.scalars(select(Transporter).order_by(Transporter.name)))})
 
 
@@ -757,4 +767,6 @@ def lr_pending_save(request: Request, form=Depends(get_form), db: Session = Depe
     for e in errors[:5]:
         flash(request, e, "error")
     tid = safe_int(form.get("transporter_id"))
-    return redirect("/gatepass/lr-pending" + (f"?transporter_id={tid}" if tid else ""))
+    cid = safe_int(form.get("company_id"))
+    qs = "&".join(x for x in (f"transporter_id={tid}" if tid else "", f"company_id={cid}" if cid else "") if x)
+    return redirect("/gatepass/lr-pending" + (f"?{qs}" if qs else ""))

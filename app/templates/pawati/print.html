@@ -9,8 +9,15 @@
   .bar { padding: 8px 12px; background: #f1f5f9; font-size: 13px; }
   .bar button { font-size: 13px; padding: 5px 12px; cursor: pointer; }
   @page { size: A4; margin: 6mm; }
-  /* v1.9: 4 per A4 with an 8 mm gap and a dashed tear line in the middle of it */
-  .sheet { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 134mm; gap: 8mm; page-break-after: always; }
+  /* v1.11: 2 / 4 / 6 / 8 slips per A4, chosen on the bar (default 8, remembered on this PC). Without JavaScript every slip
+     still shows, flowing in the 8-up grid; the script groups them into one .sheet per page. */
+  body { --cols: 2; --rh: 66mm; --rg: 7mm; }
+  body[data-n="2"] { --cols: 1; --rh: 138mm; --rg: 7mm; }
+  body[data-n="4"] { --cols: 2; --rh: 134mm; --rg: 8mm; }
+  body[data-n="6"] { --cols: 2; --rh: 90mm; --rg: 7mm; }
+  .sheet, #pool { display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-auto-rows: var(--rh); column-gap: 8mm; row-gap: var(--rg); }
+  .sheet { page-break-after: always; break-after: page; }
+  .sheet:last-child { page-break-after: auto; break-after: auto; }
   .slip { border: 1px solid #333; padding: 4mm; background: #fff; display: flex; flex-direction: column; gap: 2mm; overflow: hidden;
           outline: 1px dashed #888; outline-offset: 4mm; }
   .slip > * { flex-shrink: 0; }  /* the firm line can never be squeezed out by a 2-line name */
@@ -29,26 +36,52 @@
   .sign div { border-top: 1px solid #333; padding-top: 1mm; width: 46%; text-align: center; }
   .foot { font-size: 7pt; color: #333; text-align: center; }
   .dup { text-align: center; font-weight: 800; color: #9a3412; font-size: 9pt; }
+  .no { align-items: flex-end; } .pbc { width: 38mm; } .pbc svg { height: 9mm; width: 100%; display: block; } .pcode { font: 8pt monospace; text-align: center; }
+  .cl { overflow-wrap: anywhere; }
+  /* 8 per A4 (95 x 66 mm, sizes from the approved mockup) */
+  body[data-n="8"] .slip, #pool .slip { padding: 1.8mm 2.5mm; gap: .7mm; outline-offset: 3mm; border-width: .3mm; }
+  body[data-n="8"] .logo img { height: 5mm; }
+  body[data-n="8"] .firm { font-size: 9.5pt; line-height: 1.1; }
+  body[data-n="8"] .addr { font-size: 7pt; line-height: 1.15; max-height: 8.5mm; overflow: hidden; }
+  body[data-n="8"] .title { font-size: 9pt; letter-spacing: 1px; border-top: .3mm solid #333; border-bottom: .3mm solid #333; padding: .3mm 0; }
+  body[data-n="8"] .no { font-size: 8.5pt; }
+  body[data-n="8"] .pbc { width: 38mm; } body[data-n="8"] .pbc svg { height: 6mm; } body[data-n="8"] .pcode { font-size: 7pt; }
+  body[data-n="8"] table { font-size: 7.5pt; }
+  body[data-n="8"] td { padding: .4mm 1.2mm; } body[data-n="8"] td.k { width: 15mm; }
+  body[data-n="8"] .big { font-size: 8.5pt; } body[data-n="8"] .calc { font-size: 7pt; }
+  body[data-n="8"] .cl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  body[data-n="8"] .foot { font-size: 7pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-n="8"] .dup, body[data-n="8"] .trn { font-size: 7pt; border-width: 1px; }
+  /* 6 per A4 (95 x 90 mm) */
+  body[data-n="6"] .slip { padding: 3mm; gap: 1.2mm; outline-offset: 3.5mm; }
+  body[data-n="6"] .logo img { height: 7mm; } body[data-n="6"] .firm { font-size: 10.5pt; } body[data-n="6"] .addr { font-size: 7.5pt; }
+  body[data-n="6"] .title, body[data-n="6"] .no { font-size: 10pt; }
+  body[data-n="6"] .pbc svg { height: 7mm; } body[data-n="6"] table { font-size: 8.5pt; } body[data-n="6"] td { padding: .8mm 1.4mm; }
+  body[data-n="6"] .big { font-size: 10pt; } body[data-n="6"] .calc { font-size: 7.5pt; }
+  body[data-n="6"] .cl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  #pool.js-done { display: none; }
   @media print { .bar { display: none; } }
+  @media screen { body { background: #e5e7eb; } .sheet { width: 198mm; min-height: 285mm; margin: 6mm auto; background: #fff; box-shadow: 0 0 4px #999; } }  /* on screen: one A4 page each */
   .trn { color: #b45309; font-weight: 800; text-align: center; font-size: 9pt; border: 2px dashed #b45309; }
 </style>
 </head>
-<body>
-<div class="bar"><b>{{ rows|length }} Garage Pawati</b> · A4, 4 slips per sheet <button onclick="window.print()">Print</button> <a href="/pawati">Register</a></div>
+<body data-n="8">
+<div class="bar"><b>{{ rows|length }} Garage Pawati</b> · A4, <b id="nlabel">8</b> slips per sheet
+  <label>Slips per sheet <select id="perSheet" accesskey="n"><option>2</option><option>4</option><option>6</option><option selected>8</option></select></label>
+  <button onclick="window.print()">Print</button> <a href="/pawati">Register</a></div>
 {% set wm = training_watermark() %}
-{% for chunk in rows|batch(4) %}
-<div class="sheet">
-  {% for p in chunk %}{% set s = p.snapshot %}
+<div id="pool">
+  {% for p in rows %}{% set s = p.snapshot %}
   <div class="slip">
     {% if wm %}<div class="trn">TRAINING - NOT VALID</div>{% endif %}
     {% if s.logo %}<div class="logo"><img src="{{ s.logo }}" alt=""></div>{% endif %}<div class="firm">{{ s.firm }}</div>
     <div class="addr">{{ s.depot }}{% if s.depot_address %} · {{ s.depot_address }}{% endif %}{% if s.depot_phone %}<br>Ph: {{ s.depot_phone }}{% endif %}</div>
     <div class="title">GARAGE PAWATI</div>
-    <div class="no"><span>No. {{ p.pawati_no }}</span><span>Date: {{ s.date }}</span></div><div style="height:9mm">{{ ("PW%d" % p.id)|barcode_svg }}</div><div style="font:8pt monospace;text-align:center">PW{{ p.id }}</div>
+    <div class="no"><div><b>No. {{ p.pawati_no }}</b><br><b>Date: {{ s.date }}</b></div><div class="pbc">{{ ("PW%d" % p.id)|barcode_svg }}<div class="pcode">PW{{ p.id }}</div></div></div>
     {% if p.print_count > 1 %}<div class="dup">DUPLICATE · reprint #{{ p.print_count - 1 }}</div>{% endif %}
     <table>
-      <tr><td class="k">Garage</td><td class="big">{{ s.garage }}{% if s.garage_city %}, {{ s.garage_city }}{% endif %}{% if s.changed_from %}<div style="font-size:9px;font-weight:normal">changed from {{ s.changed_from.garage }}</div>{% endif %}</td></tr>
-      <tr><td class="k">To</td><td class="big">{{ s.to }}{% if s.to_place %} <span style="font-weight:400">· {{ s.to_place }}</span>{% endif %}</td></tr>
+      <tr><td class="k">Garage</td><td class="big"><div class="cl">{{ s.garage }}{% if s.garage_city %}, {{ s.garage_city }}{% endif %}</div>{% if s.changed_from %}<div style="font-size:9px;font-weight:normal">changed from {{ s.changed_from.garage }}</div>{% endif %}</td></tr>
+      <tr><td class="k">To</td><td class="big"><div class="cl">{{ s.to }}{% if s.to_place %} <span style="font-weight:400">· {{ s.to_place }}</span>{% endif %}</div></td></tr>
       <tr><td class="k">Cartons</td><td class="big">{{ p.cartons }}</td></tr>
       <tr><td class="k">Bill No.</td><td>{{ p.bill_nos }}</td></tr>
       <tr><td class="k">Freight</td><td><span class="big">₹ {{ '{:,.2f}'.format(p.freight) }}</span>
@@ -58,6 +91,31 @@
   </div>
   {% endfor %}
 </div>
-{% endfor %}
+<script>
+(function () {
+  var KEY = 'ctdms.pawatiPerSheet', sel = document.getElementById('perSheet'), pool = document.getElementById('pool'), out = null;
+  var slips = Array.prototype.slice.call(pool.querySelectorAll('.slip'));
+  function saved() { try { var v = localStorage.getItem(KEY); return /^(2|4|6|8)$/.test(v) ? v : '8'; } catch (e) { return '8'; } }
+  function layout(n) {
+    document.body.setAttribute('data-n', n);
+    document.getElementById('nlabel').textContent = n;
+    if (out) out.parentNode.removeChild(out);
+    out = document.createElement('div');
+    pool.parentNode.insertBefore(out, pool.nextSibling);
+    for (var i = 0; i < slips.length; i += +n) {
+      var sh = document.createElement('div'); sh.className = 'sheet';
+      slips.slice(i, i + +n).forEach(function (sl) { sh.appendChild(sl); });
+      out.appendChild(sh);
+    }
+    pool.className = 'js-done';
+  }
+  sel.value = saved();
+  layout(sel.value);
+  sel.addEventListener('change', function () {
+    try { localStorage.setItem(KEY, sel.value); } catch (e) {}
+    layout(sel.value);
+  });
+})();
+</script>
 </body>
 </html>

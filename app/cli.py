@@ -532,6 +532,38 @@ def training_release(args) -> None:
         db.commit()
 
 
+def flag_word_lrs(args) -> None:
+    """v1.11.1 (owner, 15 Dec): LR numbers that are only a word (RAMKUMAR, LOCAL, BY HAND ...) are NOT cleared - each gets
+    a logged flag in the Audit log, and the transporter is ticked "No LR". Lists only, unless --apply."""
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import Invoice, Transporter
+    from app.services import audit
+    reason = 'LR is a word, not a bilty number ("{lr}"): the transporter delivers without an LR. Kept as typed, flagged.'
+    with SessionLocal() as db:
+        trs = db.scalar(select(Transporter).where(Transporter.name.ilike(args.transporter)))
+        if trs is None:
+            raise SystemExit(f"No transporter named {args.transporter!r}")
+        invs = [i for i in db.scalars(select(Invoice).where(Invoice.transporter_id == trs.id, Invoice.lr_no.isnot(None))
+                                      .order_by(Invoice.id)) if not any(ch.isdigit() for ch in i.lr_no)]
+        for i in invs:
+            print(f"  {i.invoice_no:<20} LR {i.lr_no}")
+        print(f"{len(invs)} word-LR(s) on {trs.name}; No LR tick is {'on' if trs.no_lr else 'off'}.")
+        if not args.apply:
+            print("Nothing changed (add --apply to flag them and tick No LR).")
+            return
+        if not trs.no_lr:
+            audit.log(db, None, "MASTER_UPDATED", "MASTERS", record_type="Transporter", record_id=trs.id, ref=trs.code,
+                      field="no_lr", old="False", new="True", reason="Owner 15 Dec: delivers without an LR")
+            trs.no_lr = True
+        for i in invs:
+            audit.log(db, None, "LR_FLAGGED", "DISPATCH", record_type="Invoice", record_id=i.id, ref=i.invoice_no,
+                      field="lr_no", old=i.lr_no, new=i.lr_no, reason=reason.format(lr=i.lr_no))
+        db.commit()
+        print(f"Flagged {len(invs)} invoice(s) in the Audit log (LR_FLAGGED); {trs.name} is No LR.")
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="ctdms")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -577,6 +609,10 @@ def main(argv=None) -> None:
     sp.add_argument("--username")
     sp.add_argument("--all-off", action="store_true", help="switch compulsory training OFF for everyone")
     sp.set_defaults(fn=training_release)
+    sp = sub.add_parser("flag-word-lrs", help="flag LR numbers that are only a word (no digit) and tick the transporter No LR")
+    sp.add_argument("--transporter", required=True)
+    sp.add_argument("--apply", action="store_true", help="write the flags (default: list only)")
+    sp.set_defaults(fn=flag_word_lrs)
     args = p.parse_args(argv)
     args.fn(args)
 

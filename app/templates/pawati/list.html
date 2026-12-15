@@ -21,6 +21,6 @@
         <td class="small"><a href="/gatepass/{{ p.slip_id }}">gatepass</a>{% if p.status != 'CANCELLED' and can('exception.approve') %}<br><a href="/gatepass/{{ p.slip_id }}">Change garage</a>{% endif %}</td></tr>
     {% else %}<tr><td colspan="13" class="empty"><b>No Garage Pawati for this filter.</b><br>A Pawati is made with each gate pass that goes to a garage.</td></tr>{% endfor %}</tbody>
   </table></div>
-  {% if can('pawati.print') and rows %}<div class="sticky-bar"><input type="text" name="reason" placeholder="Reason (needed only for a reprint)" style="max-width:300px"><button class="btn btn-primary" type="submit">Print the ticked ones (4 per A4)</button></div>{% endif %}
+  {% if can('pawati.print') and rows %}<div class="sticky-bar"><input type="text" name="reason" placeholder="Reason (needed only for a reprint)" style="max-width:300px"><button class="btn btn-primary" type="submit">Print the ticked ones (2-8 per A4)</button></div>{% endif %}
 </form>
 {% endblock %}

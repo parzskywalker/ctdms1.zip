@@ -108,6 +108,8 @@ class CFA(Base, TimestampMixin):
     # v1.7 depot switch for case labels. Since v1.7.2 case control is mandatory at every depot: nothing reads this column
     # (migration 0017 sets it true); it is kept only so older databases keep their table shape.
     case_control_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # v1.11.1 case label style of this depot: EN = Tulsyan + English (as before), HI = Tulsyan + Hindi, PEN / PHI = Plain
+    label_style: Mapped[str] = mapped_column(String(4), default="EN", server_default="EN")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     default_erp: Mapped[ERPSystem | None] = relationship()
@@ -128,6 +130,7 @@ class Location(Base, TimestampMixin):
     route: Mapped[str | None] = mapped_column(String(80))
     zone: Mapped[str | None] = mapped_column(String(80))
     distance_km: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    name_hi: Mapped[str | None] = mapped_column(String(160))  # v1.11.1 Hindi name on labels (blank = written by sound)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -184,6 +187,7 @@ class Customer(Base, TimestampMixin):
     marking: Mapped[str | None] = mapped_column(String(20))
     source_erp_id: Mapped[int | None] = mapped_column(ForeignKey("erp_systems.id"))
     source_erp_code: Mapped[str | None] = mapped_column(String(80))
+    name_hi: Mapped[str | None] = mapped_column(String(200))  # v1.11.1 Hindi name on labels (blank = written by sound)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     location: Mapped[Location | None] = relationship()
@@ -267,6 +271,7 @@ class Transporter(Base, TimestampMixin):
     uses_lr_book: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # v1.10.8: delivers without an LR/bilty - its invoices never wait for an LR
     no_lr: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    name_hi: Mapped[str | None] = mapped_column(String(160))  # v1.11.1 Hindi name on Hindi labels (blank = by sound)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # v1.7: the depots this transporter serves (none ticked = every depot); eligibility_service reads the same table
     served_depots: Mapped[list["CFA"]] = relationship(secondary=transporter_depots)

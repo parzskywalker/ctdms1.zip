@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.models import CaseGroup, CaseScan, CaseStatus, DispatchCase, DispatchSlip, Invoice, LabelPrintLog, User, utcnow
 from app.services import audit
 from app.services.errors import BusinessError
+from app.services.hindi import to_hindi
 from app.services.utils import next_sequence_block
 
 MODULE = "CASE"
@@ -543,8 +544,15 @@ def label_rows(db: Session, slip: DispatchSlip | None, cases: list[DispatchCase]
                                     ", ".join(dict.fromkeys(m.company_codes for m in members)))
             text, grp_plain, codes = club[c.group_id]
             is_plain_row = is_plain_row or grp_plain
-        rows.append({"case": c, "invoice": inv, "customer": inv.customer, "location": inv.location,
-                     "company": inv.company, "company_codes": codes, "plain": is_plain_row, "inv_text": text})
+        # v1.11.1 label style of the depot: Tulsyan / Plain top x English / Hindi words. A Plain invoice stays Plain.
+        style = (inv.cfa.label_style if inv.cfa else None) or "EN"
+        hindi = style in ("HI", "PHI")
+        cust, loc = inv.customer, inv.location
+        rows.append({"case": c, "invoice": inv, "customer": cust, "location": loc,
+                     "company": inv.company, "company_codes": codes, "inv_text": text, "style": style,
+                     "plain": is_plain_row or style in ("PEN", "PHI"), "hindi": hindi,
+                     "cust_name": (cust.name_hi or to_hindi(cust.name)) if hindi else cust.name,
+                     "area_name": ((loc.name_hi or to_hindi(loc.name)) if hindi else loc.name) if loc else ""})
     return rows
 
 

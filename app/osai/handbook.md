@@ -21,7 +21,7 @@ Then: **Garage Pawati** printed for garage trips, **LR Pending** for LR numbers,
 Right side "Who carries the goods": **Transporter / garage (LR)** (local auto takes the goods to each invoice's garage), **Transporter - direct pickup** (the transporter's truck collects), **Local auto to the customer (no LR)**, **Self pickup**.
 - Garage trips: each invoice row has its own **receiving transporter** (garage). **All invoices to (optional)** sets the same garage for every row left on it.
 - **Local auto** is needed for garage trips and local delivery; **Trip charge** for per-trip autos.
-- **Vehicle no** is filled from the loading - check it. NEVER type the vehicle number into "Urgent single trip - reason": that box is only for real emergencies (gate pass before labels) and puts an exception on the gate pass.
+- **Vehicle no** is filled from the loading - check it. NEVER type the vehicle number into "Urgent single trip - reason": that box is only for real emergencies (gate pass before labels) and puts an exception on the gate pass. A box holding only a vehicle number is refused: "This is a vehicle number - put it in Vehicle no, and write why the trip is urgent here."
 - Clubbed invoices: the second invoice of a club shows 0 cases and "with <first invoice>" - correct, its cartons travel with the first invoice.
 - **Why Generate gatepass is grey**: the line under the button says "To generate: ...". The possible reasons and their fixes:
   - "choose the local auto" - pick it in Local auto.
@@ -65,8 +65,10 @@ Each job: the screens in order, the button on each, who does it. Give ALL steps 
 - **Wrong gate pass, not gone out**: **Gatepasses** › open it › **Void** with a reason → invoices back to the queue → loading › **Make gate pass** again. Gone out: only the Administrator voids.
 - **Late invoice, same customer**: gate pass not gone out → on the gate pass › **Add a late invoice** → reprint labels, gate pass, Pawati. Gone out → its own new gate pass.
 - Transporters marked "No LR" (Masters > Transporters) never appear in LR Pending; for them leave the LR empty - never type words like LOCAL or a driver's name as an LR.
-- **LR numbers**: **LR Pending** (or on the gate pass) › type each LR no › **Save LR numbers (F6)**.
+- **LR numbers**: **LR Pending** (or on the gate pass) › pick a transporter and/or a company (filters keep after saving) › type each LR no › **Save LR numbers (F6)**. One LR belongs to one customer: typing the same LR for invoices of several customers at once is refused ("These invoices are for 3 customers - enter one LR per customer").
 - **Pawati back from the garage**: **Garage Pawati** › mark received.
+- **Pawati print**: choose 2, 4, 6 or 8 slips per A4 sheet in the print bar (8 by default, remembered on that PC).
+- **Case label style** (Administration › Case Label Style; Depot Manager for his depot, Administrator any depot): Tulsyan + English (as before), Tulsyan + Hindi, Plain + English or Plain + Hindi. Hindi labels keep the same layout; customer, area, transporter and firm names are written in Hindi automatically - a wrong one is corrected in Masters (the customer / area / transporter "Hindi name" box). An invoice marked Plain always prints Plain.
 
 ## Money words
 - **TBB** = to be billed: freight still to pay the transporter (dashboard "TBB - left to pay"). **Paid in cash** = paid at dispatch (autos, cash transporters).

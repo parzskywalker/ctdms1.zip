@@ -115,7 +115,7 @@ EXPECTED_GROUPS = {
     # v1.10.2: Management approves what the OSAI Helper prepared (owner, 10 Dec 2026) - so it gets Approvals
     "MANAGEMENT": ["Dashboard", "Operations", "Dispatch Monitoring", "Approvals", "Reports & MIS", "Help"],
     "ACCOUNTS": ["Dashboard", "Operations", "Dispatch Monitoring", "Approvals", "Accounts", "Reports & MIS", "Help"],
-    "CFA_MANAGER": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Approvals", "Operational Reports", "Help"],
+    "CFA_MANAGER": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Approvals", "Operational Reports", "Administration", "Help"],  # v1.11.1 Case Label Style,
     "DISPATCH_OPERATOR": ["Dashboard", "Daily steps", "Operations", "Dispatch desk", "Help"],
     "CHECKER": ["Operations", "Dispatch Monitoring", "Approvals", "Accounts", "Help"],
     "VIEWER": ["Dashboard", "Operations", "Dispatch Monitoring", "Help"],
