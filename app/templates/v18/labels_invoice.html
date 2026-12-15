@@ -51,7 +51,7 @@
 </form>
 {% for r in rows %}{% set c = r.case %}
 <div class="label{{ ' hi' if r.hindi }}">
-  <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org|hindi if r.hindi else org }}</span>{% endif %}<span class="date">{{ today.strftime('%d-%m-%Y') }}</span></div>
+  <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org }}</span>{% endif %}<span class="date">{{ today.strftime('%d-%m-%Y') }}</span></div>
   <div class="cust">{{ r.cust_name }}</div>
   <div class="area">{{ r.area_name }}</div>
   <div class="inv">{{ 'बिल नं.' if r.hindi else 'Inv' }} {{ r.inv_text }} <span class="meta">· {{ r.company_codes }}</span></div>

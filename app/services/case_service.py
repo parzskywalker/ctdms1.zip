@@ -60,6 +60,28 @@ def set_plain(db: Session, user: User, inv: Invoice, plain: bool) -> None:
                   new="Plain" if plain else "Tulsyan")
 
 
+def is_hindi(db: Session, inv: Invoice) -> bool:
+    """v1.11.1 Hindi words on the labels: the choice made on Labels to Print, else the depot's Case Label Style."""
+    if inv.label_hindi is not None:
+        return inv.label_hindi
+    return ((inv.cfa.label_style if inv.cfa else None) or "EN") in ("HI", "PHI")
+
+
+def set_hindi(db: Session, user: User, inv: Invoice, hindi: bool) -> None:
+    """Switch an invoice's labels between English and Hindi (until it is dispatched)."""
+    from app.models import InvoiceStatus
+    if not user.can("case.print"):
+        raise BusinessError("You are not authorised to print case labels")
+    if inv.status in (InvoiceStatus.DISPATCHED, InvoiceStatus.CANCELLED):
+        raise BusinessError(f"Invoice {inv.invoice_no} is {inv.status.lower()} - its labels can no longer change")
+    old = is_hindi(db, inv)
+    inv.label_hindi = hindi
+    if old != hindi:
+        audit.log(db, user, "LABEL_LANGUAGE_CHANGED", MODULE, record_type="Invoice", record_id=inv.id,
+                  ref=inv.invoice_no, field="LABEL_LANGUAGE", old="Hindi" if old else "English",
+                  new="Hindi" if hindi else "English")
+
+
 def _audit_plain_print(db: Session, user: User, invs: list[Invoice], action: str, **kw) -> None:
     plain = [i.invoice_no for i in invs if is_plain(db, i)]
     if plain:
@@ -541,12 +563,14 @@ def label_rows(db: Session, slip: DispatchSlip | None, cases: list[DispatchCase]
                 members = group_invoices(db, db.get(CaseGroup, c.group_id)) or [inv]
                 club[c.group_id] = (invoice_numbers_text([m.invoice_no for m in members]),
                                     any(is_plain(db, m) for m in members),
-                                    ", ".join(dict.fromkeys(m.company_codes for m in members)))
-            text, grp_plain, codes = club[c.group_id]
+                                    ", ".join(dict.fromkeys(m.company_codes for m in members)),
+                                    any(is_hindi(db, m) for m in members))
+            text, grp_plain, codes, _ = club[c.group_id]
             is_plain_row = is_plain_row or grp_plain
-        # v1.11.1 label style of the depot: Tulsyan / Plain top x English / Hindi words. A Plain invoice stays Plain.
+        # v1.11.1 label style of the depot: Tulsyan / Plain top x English / Hindi words (Hindi can be switched per
+        # invoice on Labels to Print; a club is Hindi if any of its invoices is). A Plain invoice stays Plain.
         style = (inv.cfa.label_style if inv.cfa else None) or "EN"
-        hindi = style in ("HI", "PHI")
+        hindi = is_hindi(db, inv) or (c.group_id is not None and club[c.group_id][3])
         cust, loc = inv.customer, inv.location
         rows.append({"case": c, "invoice": inv, "customer": cust, "location": loc,
                      "company": inv.company, "company_codes": codes, "inv_text": text, "style": style,

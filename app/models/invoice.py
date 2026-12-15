@@ -149,6 +149,7 @@ class Invoice(Base, TimestampMixin):
     pod_file: Mapped[str | None] = mapped_column(String(255))
     pod_source: Mapped[str | None] = mapped_column(String(10))  # STAFF / CUSTOMER
     plain_labels: Mapped[bool | None] = mapped_column(Boolean)  # v1.9: None = Settings rule, True/False = chosen
+    label_hindi: Mapped[bool | None] = mapped_column(Boolean)  # v1.11.1: None = depot Case Label Style, True = Hindi
     case_group_id: Mapped[int | None] = mapped_column(Integer, index=True)  # v1.9: clubbed with other invoices of the customer
     pod_at: Mapped[datetime | None] = mapped_column(DateTime)
     pod_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))

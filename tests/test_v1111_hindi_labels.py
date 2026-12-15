@@ -50,6 +50,11 @@ def test_label_style_setting_rows_and_print(web, api, db):
         assert cs.label_rows(db, None, cartons)[0]["cust_name"] == "सुधारा हुआ नाम"
         html = web("admin").get(f"/labels-desk/{inv.id}/print").text
         assert "सुधारा हुआ नाम" in html and "बिल नं." in html and 'class="label hi"' in html
+        from app.services import settings_service as cfg
+        org = cfg.get(db, "org.name")
+        if org:
+            from markupsafe import escape
+            assert f"<span>{escape(org)}</span>" in html                              # firm name stays in English
 
         cfa.label_style = "PHI"                                              # Plain + Hindi: no firm name
         db.commit()
@@ -73,6 +78,43 @@ def test_label_style_setting_rows_and_print(web, api, db):
         cfa.label_style = old_style or "EN"
         inv = db.get(Invoice, inv.id)
         inv.customer.name_hi = None
+        db.commit()
+
+
+def test_english_hindi_switch_per_invoice_on_labels_desk(web, api, db):
+    """v1.11.1: English | Hindi switch per invoice on Labels to Print; the depot style is only the starting choice."""
+    inv = db.get(Invoice, make_invoice(api("admin"), customer="C-HRM01", boxes=1)["id"])
+    other = db.get(Invoice, make_invoice(api("admin"), customer="C-HRM01", boxes=1)["id"])
+    cfa = db.get(CFA, inv.cfa_id)
+    old_style = cfa.label_style
+    try:
+        cfa.label_style = "EN"
+        db.commit()
+        page = web("admin").get("/labels-desk").text
+        assert "Make ticked Hindi" in page and 'form="lang-form"' in page and "data-lang-toggle" in page
+        assert not cs.is_hindi(db, inv)
+        web("admin").post("/labels-desk/lang", data={"id": str(inv.id)})          # switch one row
+        db.expire_all()
+        assert db.get(Invoice, inv.id).label_hindi is True and not cs.is_hindi(db, db.get(Invoice, other.id))
+        assert db.scalar(select(AuditLog).where(AuditLog.action == "LABEL_LANGUAGE_CHANGED",
+                                                AuditLog.record_id == str(inv.id)))
+        adm = db.scalar(select(User).where(User.username == "admin"))
+        cartons = cs.label_invoice(db, adm, db.get(Invoice, inv.id), 1)
+        db.commit()
+        row = cs.label_rows(db, None, cartons)[0]
+        assert row["hindi"] and not row["plain"]                                  # Tulsyan + Hindi for this one only
+        web("admin").post("/labels-desk/lang", data={"ids": [str(inv.id), str(other.id)], "hindi": "0"})
+        db.expire_all()
+        assert not cs.is_hindi(db, db.get(Invoice, inv.id)) and not cs.is_hindi(db, db.get(Invoice, other.id))
+        cfa = db.get(CFA, cfa.id)
+        cfa.label_style = "HI"                                                    # chosen English wins over the depot
+        db.commit()
+        assert not cs.is_hindi(db, db.get(Invoice, inv.id))
+        assert web("admin").post("/labels-desk/lang", data={}).status_code in (200, 303)   # nothing ticked: refused
+    finally:
+        db.rollback()
+        cfa = db.get(CFA, cfa.id)
+        cfa.label_style = old_style or "EN"
         db.commit()
 
 

@@ -5,6 +5,7 @@
 </div>
 
 <form id="plain-form" method="post" action="/labels-desk/plain" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
+<form id="lang-form" method="post" action="/labels-desk/lang" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
 <form id="tick-form" method="post" action="/labels-desk/plain" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
 <form id="unclub-form" method="post" action="/labels-desk/unclub" hidden><input type="hidden" name="csrf_token" value="{{ csrf }}"></form>
 <div class="card flush">
@@ -17,8 +18,10 @@
   <div class="row" style="margin:0 16px 8px;gap:6px">
     <button class="btn btn-sm" type="submit" form="tick-form" name="plain" value="1">Make ticked Plain</button>
     <button class="btn btn-sm" type="submit" form="tick-form" name="plain" value="0">Make ticked Tulsyan</button>
+    <button class="btn btn-sm" type="submit" form="tick-form" formaction="/labels-desk/lang" name="hindi" value="1">Make ticked Hindi</button>
+    <button class="btn btn-sm" type="submit" form="tick-form" formaction="/labels-desk/lang" name="hindi" value="0">Make ticked English</button>
     <button class="btn btn-sm" type="submit" form="tick-form" formaction="/labels-desk/club" data-key="F7" title="Invoices of one customer packed in the same cartons">Club ticked</button>
-    <span class="small muted">Plain labels have no Tulsyan name and logo. Tick with Space; in a count box press <kbd>P</kbd> to switch that invoice.</span>
+    <span class="small muted">Plain labels have no Tulsyan name and logo. Hindi labels write the customer, area and transporter in Hindi. Tick with Space; in a count box press <kbd>P</kbd> for Tulsyan / Plain, <kbd>H</kbd> for English / Hindi.</span>
   </div>
   {% if n_all %}<p class="small muted" style="margin:0 16px 8px">Print all uses each invoice's own carton count. An invoice whose count differs: type the count in its row instead.</p>{% endif %}
   <div class="table-wrap">
@@ -30,7 +33,7 @@
         <td><input type="checkbox" name="ids" value="{{ i.id }}" form="tick-form" aria-label="Tick {{ i.invoice_no }}"></td>
         <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
-        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %} data-plain-toggle{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %} data-plain-toggle{% endif %}>Plain</button></span></td>
+        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %} data-plain-toggle{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %} data-plain-toggle{% endif %}>Plain</button></span> <span class="seg" role="group" aria-label="Label language for {{ i.invoice_no }}"><button class="{{ 'on' if not hindi[i.id] }}" type="submit" form="lang-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if hindi[i.id] else 'true' }}"{% if not hindi[i.id] %} disabled{% else %} data-lang-toggle{% endif %}>English</button><button class="{{ 'on' if hindi[i.id] }}" type="submit" form="lang-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if hindi[i.id] else 'false' }}"{% if hindi[i.id] %} disabled{% else %} data-lang-toggle{% endif %}>Hindi</button></span></td>
         <td class="num">{{ i.boxes if i.boxes is not none else '—' }}</td>
         <td>
         {% if st %}
@@ -66,7 +69,7 @@
       <tr>
         <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">{{ i.invoice_date|date }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
-        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %}{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %}{% endif %}>Plain</button></span></td>
+        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %}{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %}{% endif %}>Plain</button></span> <span class="seg" role="group" aria-label="Label language for {{ i.invoice_no }}"><button class="{{ 'on' if not hindi[i.id] }}" type="submit" form="lang-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if hindi[i.id] else 'true' }}"{% if not hindi[i.id] %} disabled{% else %}{% endif %}>English</button><button class="{{ 'on' if hindi[i.id] }}" type="submit" form="lang-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if hindi[i.id] else 'false' }}"{% if hindi[i.id] %} disabled{% else %}{% endif %}>Hindi</button></span></td>
         <td class="num">{{ state[i.id].total }}</td>
         <td>{% if can_reprint %}<a class="btn btn-sm" href="/labels-desk/{{ i.id }}/print">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}{% if clubs.get(i.id) %} <button class="btn btn-sm" type="submit" form="unclub-form" name="id" value="{{ clubs[i.id].id }}" data-confirm="Un-club these invoices? The club's carton labels become void.">Un-club</button>{% endif %}</td>
       </tr>
@@ -75,7 +78,7 @@
       <tr>
         <td class="nowrap"><b>{{ gnos.get(i.id, i.invoice_no) }}</b>{% if clubs.get(i.id) %} <span class="tag">club</span>{% endif %}<div class="small muted">gate pass {{ g.slip.dispatch_no }}</div></td>
         <td>{{ i.customer.name }}</td><td>{{ i.location.name if i.location else '—' }}</td><td class="nowrap">{{ i.company_codes }}</td>
-        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %}{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %}{% endif %}>Plain</button></span></td>
+        <td><span class="seg" role="group" aria-label="Labels for {{ i.invoice_no }}"><button class="{{ 'on' if not plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if plain[i.id] else 'true' }}"{% if not plain[i.id] %} disabled{% else %}{% endif %}>Tulsyan</button><button class="{{ 'on' if plain[i.id] }}" type="submit" form="plain-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if plain[i.id] else 'false' }}"{% if plain[i.id] %} disabled{% else %}{% endif %}>Plain</button></span> <span class="seg" role="group" aria-label="Label language for {{ i.invoice_no }}"><button class="{{ 'on' if not hindi[i.id] }}" type="submit" form="lang-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'false' if hindi[i.id] else 'true' }}"{% if not hindi[i.id] %} disabled{% else %}{% endif %}>English</button><button class="{{ 'on' if hindi[i.id] }}" type="submit" form="lang-form" name="id" value="{{ i.id }}" aria-pressed="{{ 'true' if hindi[i.id] else 'false' }}"{% if hindi[i.id] %} disabled{% else %}{% endif %}>Hindi</button></span></td>
         <td class="num">{{ g.n }}</td>
         <td>{% if can_reprint %}<a class="btn btn-sm" href="/gatepass/{{ g.slip.id }}/labels?show=all&from={{ g.lo }}&to={{ g.hi }}">Reprint</a>{% else %}<span class="muted small">reprint: ask the Depot Manager</span>{% endif %}</td>
       </tr>
@@ -89,10 +92,11 @@
 </div>
 {% endblock %}
 {% block scripts %}<script>
-  // P in a carton-count box switches that invoice between Tulsyan and Plain labels
+  // In a carton-count box: P switches Tulsyan / Plain, H switches English / Hindi (v1.11.1)
   document.addEventListener('keydown', (e) => {
-    if ((e.key === 'p' || e.key === 'P') && e.target.name === 'count') {
-      const b = e.target.closest('tr').querySelector('[data-plain-toggle]');
+    const k = (e.key || '').toLowerCase();
+    if ((k === 'p' || k === 'h') && e.target.name === 'count') {
+      const b = e.target.closest('tr').querySelector(k === 'p' ? '[data-plain-toggle]' : '[data-lang-toggle]');
       if (b) { e.preventDefault(); b.click(); }
     }
   });

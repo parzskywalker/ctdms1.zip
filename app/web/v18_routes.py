@@ -84,8 +84,10 @@ def labels_desk(request: Request, db: Session = Depends(get_db), user: User = De
     gnos = {iid: cs.invoice_numbers_text([m.invoice_no for m in cs.group_invoices(db, g)])
             for iid, g in clubs.items() if g is not None}
     plain.update({iid: any(cs.is_plain(db, m) for m in cs.group_invoices(db, g)) for iid, g in clubs.items() if g is not None})
+    hindi = {i.id: cs.is_hindi(db, i) for i in invs + [r["inv"] for r in on_gp]}  # v1.11.1
+    hindi.update({iid: any(cs.is_hindi(db, m) for m in cs.group_invoices(db, g)) for iid, g in clubs.items() if g is not None})
     return render(request, "v18/labels_desk.html", {
-        "title": "Labels to Print", "rows": todo, "done": done, "state": state, "on_gp": on_gp, "plain": plain, "gnos": gnos, "clubs": clubs,
+        "title": "Labels to Print", "rows": todo, "done": done, "state": state, "on_gp": on_gp, "plain": plain, "hindi": hindi, "gnos": gnos, "clubs": clubs,
         "can_exception": user.can("exception.approve"), "can_reprint": user.can("case.reprint"),
         "n_all": sum(1 for i in todo if i.id in state or (i.boxes or 0) > 0)})
 
@@ -107,6 +109,30 @@ def labels_plain(request: Request, form=Depends(get_form), db: Session = Depends
         names.append(f"{inv.invoice_no}: {'Plain' if inv.plain_labels else 'Tulsyan'}")
     db.commit()
     flash(request, "Labels set - " + "; ".join(sorted(names)[:10]), "success")
+    return redirect("/labels-desk")
+
+
+@router.post("/labels-desk/lang")
+def labels_lang(request: Request, form=Depends(get_form), db: Session = Depends(get_db),
+                user: User = Depends(require("case.print"))):
+    """v1.11.1: English / Hindi labels for one invoice (switch) or for the ticked ones. A club switches together."""
+    want = {"1": True, "0": False}.get(form.get("hindi") or "")
+    ids = {safe_int(x) for x in form.getlist("ids")} | {safe_int(form.get("id"))}
+    ids -= {None, 0}
+    if not ids:
+        flash(request, "Tick the invoices first (Space on a row).", "warn")
+        return redirect("/labels-desk")
+    names = []
+    for iid in ids:
+        inv = _inv(db, user, iid)
+        g = cs.active_group(db, inv) if inv.case_group_id else None
+        members = (cs.group_invoices(db, g) if g is not None else None) or [inv]
+        new = (not any(cs.is_hindi(db, m) for m in members)) if want is None else want
+        for m in members:
+            cs.set_hindi(db, user, m, new)
+        names.append(f"{inv.invoice_no}: {'Hindi' if new else 'English'}")
+    db.commit()
+    flash(request, "Label language set - " + "; ".join(sorted(names)[:10]), "success")
     return redirect("/labels-desk")
 
 

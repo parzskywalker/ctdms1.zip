@@ -5,6 +5,7 @@
 - Urgent single trip: a reason that is only a vehicle number is refused ("This is a vehicle number - put it in Vehicle no ...").
 - Garage Pawati print: 2 / 4 / 6 / 8 slips per A4 (8 by default, remembered on the PC), every field kept.
 - Case label style per depot (Administration › Case Label Style, Depot Manager or Administrator, audited): Tulsyan or Plain top, English or Hindi words, same layout. Hindi names written automatically by sound; Masters customer / area / transporter get a "Hindi name" box to correct them (migration 0030).
+- English | Hindi switch per invoice on Labels to Print, next to Tulsyan | Plain (also Make ticked Hindi / English, and H in the carton-count box). The depot's Case Label Style is only the starting choice. Audited as LABEL_LANGUAGE_CHANGED; a club switches together (migration 0031). On Hindi labels the firm name stays in English.
 - LR pending: company filter beside the transporter filter; both kept after saving.
 - `ctdms flag-word-lrs --transporter "Local raipur" [--apply]`: lists LR numbers that are only a word; with --apply ticks the transporter No LR and writes an LR_FLAGGED Audit-log entry per invoice (LRs are kept, not cleared).
 - Test 09 (missing rate) no longer depends on which tests ran before it.

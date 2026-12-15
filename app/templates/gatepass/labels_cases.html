@@ -69,7 +69,7 @@
 {% for r in rows %}{% set c = r.case %}
   <div class="label{{ ' trn-wm-bg' if wm }}{{ ' hi' if r.hindi }}">
     {% if wm %}<div class="trn-wm">TRAINING - NOT VALID</div>{% endif %}
-    <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org|hindi if r.hindi else org }}</span>{% endif %}<span class="date">{{ slip.dispatch_date.strftime('%d-%m-%Y') if slip.dispatch_date else '' }}</span></div>
+    <div class="top">{% if not r.plain %}{% if logo %}<img src="{{ logo }}" alt="">{% endif %}<span>{{ org }}</span>{% endif %}<span class="date">{{ slip.dispatch_date.strftime('%d-%m-%Y') if slip.dispatch_date else '' }}</span></div>
     <div class="cust">{{ r.cust_name }}</div>
     <div class="area">{{ r.area_name }}</div>
     <div class="inv">{{ 'बिल नं.' if r.hindi else 'Inv' }} {{ r.inv_text }} <span class="meta">· {{ r.company_codes }}</span></div>
