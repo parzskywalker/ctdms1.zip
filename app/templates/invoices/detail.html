@@ -28,7 +28,7 @@
   {% if reprint.gatepass %}<a class="btn btn-sm" href="{{ reprint.gatepass }}">Reprint gate pass</a>{% endif %}</div>
 {% endif %}
 {% if can_correct and inv.status != 'CANCELLED' %}
-<details class="card" style="margin-bottom:14px"><summary><b>Correct invoice</b> <span class="muted small">typing mistake in the number, customer or date</span></summary>
+<details class="card" style="margin-bottom:14px"><summary><b>Correct invoice</b> <span class="muted small">typing mistake in the number, customer or date &middot; the area follows the customer</span></summary>
   <form method="post" action="/invoices/{{ inv.id }}/correct" class="form-grid" style="margin-top:8px">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <div><label>Invoice number</label><input type="text" name="invoice_no" value="{{ inv.invoice_no }}" required maxlength="50"></div>

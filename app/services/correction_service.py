@@ -16,6 +16,7 @@ from app.models import (
     GaragePawatiLine, Invoice, InvoiceStatus, PawatiStatus, Transporter, User, utcnow,
 )
 from app.services import audit
+from app.services import customer_area_service as cas
 from app.services.errors import BusinessError
 from app.services.utils import fiscal_year, local_now, money
 
@@ -215,8 +216,12 @@ def correct_invoice(db: Session, user: User, inv: Invoice, *, invoice_no: str, c
     changes: dict[str, tuple] = {}
     if new_no != inv.invoice_no:
         changes["invoice_no"] = (inv.invoice_no, new_no)
+    area = None
     if cust.id != inv.customer_id:
         changes["customer"] = (f"{inv.customer.code} {inv.customer.name}", f"{cust.code} {cust.name}")
+        area = cas.resolve(db, cust)  # v1.11.1: the area follows the new customer
+        if area.location is not None and area.location.id != inv.location_id:
+            changes["location"] = (inv.location.name if inv.location else "-", area.location.name)
     if new_date != inv.invoice_date:
         changes["invoice_date"] = (inv.invoice_date.isoformat(), new_date.isoformat())
     if not changes:
@@ -226,8 +231,14 @@ def correct_invoice(db: Session, user: User, inv: Invoice, *, invoice_no: str, c
     if cust.id != old_cust_id:
         inv.customer_id = cust.id
         inv.customer_location_id = None
+        if area is not None and area.location is not None:
+            inv.location_id = area.location.id
+            inv.customer_location_id = area.delivery.id if area.delivery else None
     db.flush()
-    db.expire(inv, ["customer"])
+    db.expire(inv, ["customer", "location"])
+    if area is not None:
+        from app.services.invoice_service import apply_freight
+        apply_freight(db, inv, user, reason=reason, audit_it=True)  # before the gatepass only; frozen after
     for fld, (o, n) in changes.items():
         audit.log(db, user, "INVOICE_CORRECTED", "INVOICE", record_type="Invoice", record_id=inv.id, ref=new_no,
                   field=fld, old=o, new=n, reason=reason,
@@ -248,7 +259,7 @@ def _refresh_after_correction(db: Session, inv: Invoice, old_no: str, old_cust_i
     if cust.id != old_cust_id:
         for ln in db.scalars(select(DispatchSlipLine).where(DispatchSlipLine.slip_id == slip.id,
                                                             DispatchSlipLine.invoice_id == inv.id)):
-            ln.customer_id = cust.id
+            ln.customer_id, ln.location_id = cust.id, inv.location_id
     snap = copy.deepcopy(slip.snapshot or {})
     row = None
     for g in snap.get("groups", []):
@@ -296,6 +307,7 @@ def _refresh_after_correction(db: Session, inv: Invoice, old_no: str, old_cust_i
             p.customer_id = cust.id
             ps = copy.deepcopy(p.snapshot or {})
             ps["to"] = cust.name
+            ps["to_place"] = inv.location.name if inv.location else ""
             p.snapshot = ps
 
 

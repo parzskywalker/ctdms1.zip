@@ -147,6 +147,22 @@ def test_correct_invoice_duplicate_refused_and_customer_changed_in_snapshot(db, 
     db.expire_all()
     slip, p = db.get(DispatchSlip, sid), db.get(GaragePawati, p.id)
     assert slip.snapshot["groups"][0]["customer"]["code"] == "C-MET01" and p.customer_id == other.id
+    inv = db.get(Invoice, inv_id)
+    assert inv.location.code == "RPR"  # v1.11.1: the area follows the new customer
+    assert slip.snapshot["groups"][0]["location"]["code"] == "RPR" and p.snapshot["to_place"] == inv.location.name
+    assert db.scalar(select(AuditLog).where(AuditLog.record_id == inv_id, AuditLog.field == "location"))
+
+
+def test_correct_customer_before_gatepass_moves_area(db, world):  # noqa: F811
+    from app.models import Customer
+    inv = db.get(Invoice, make_invoice(_token_client("admin"), customer="C-VDP01", boxes=2)["id"])
+    assert inv.location.code == "BSP"
+    other = db.scalar(select(Customer).where(Customer.code == "C-MET01"))
+    changed = crs.correct_invoice(db, _user(db, "cfa.raipur"), inv, invoice_no=inv.invoice_no, customer_id=other.id,
+                                  invoice_date=None, reason="Wrong customer typed")
+    db.commit()
+    db.expire_all()
+    assert changed == ["customer", "location"] and db.get(Invoice, inv.id).location.code == "RPR"
 
 
 def test_after_dispatch_only_admin_corrects(db, world):  # noqa: F811
