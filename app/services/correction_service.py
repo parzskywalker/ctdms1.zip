@@ -298,8 +298,9 @@ def _refresh_after_correction(db: Session, inv: Invoice, old_no: str, old_cust_i
             snap["invoice_no"] = inv.invoice_no
     slip.snapshot = snap
     # Garage Pawatis of this trip that carry the invoice
-    for p in db.scalars(select(GaragePawati).join(GaragePawatiLine, GaragePawatiLine.pawati_id == GaragePawati.id)
-                        .where(GaragePawati.slip_id == slip.id, GaragePawatiLine.invoice_id == inv.id).distinct()):
+    # (no DISTINCT over the Pawati row: PostgreSQL cannot compare its JSON snapshot)
+    for p in db.scalars(select(GaragePawati).where(GaragePawati.slip_id == slip.id, GaragePawati.id.in_(
+            select(GaragePawatiLine.pawati_id).where(GaragePawatiLine.invoice_id == inv.id))).order_by(GaragePawati.id)):
         nos = list(dict.fromkeys(i.invoice_no for i in db.scalars(
             select(Invoice).join(GaragePawatiLine, GaragePawatiLine.invoice_id == Invoice.id)
             .where(GaragePawatiLine.pawati_id == p.id).order_by(GaragePawatiLine.id))))
@@ -308,7 +309,7 @@ def _refresh_after_correction(db: Session, inv: Invoice, old_no: str, old_cust_i
             others = [l for l in p.lines if l.invoice_id != inv.id]
             if others:  # a Pawati is per customer: the corrected invoice gets one of its own
                 continue
-            p.customer_id = cust.id
+            p.customer_id, p.location_id = cust.id, inv.location_id
             ps = copy.deepcopy(p.snapshot or {})
             ps["to"] = cust.name
             ps["to_place"] = inv.location.name if inv.location else ""
