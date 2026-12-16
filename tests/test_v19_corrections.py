@@ -191,3 +191,17 @@ def test_correct_invoice_screen_offers_reprint(db, world):  # noqa: F811
                                                 "invoice_date": inv.invoice_date.isoformat(), "reason": "Typing mistake"})
     page = w.get(f"/invoices/{inv_id}?corrected=1").text
     assert "Reprint labels" in page and "Reprint gate pass" in page and new in page and "corrected - see History" in page
+
+
+def test_correct_customer_releases_old_area_hold(db, world):  # noqa: F811
+    from app.models import Customer
+    inv = db.get(Invoice, make_invoice(_token_client("admin"), customer="C-VDP01", boxes=2)["id"])
+    inv.exception_code, inv.exception_reason, inv.status = "AREA_MISMATCH", "The file says X, but Vardaan ...", "EXCEPTION"
+    db.commit()
+    other = db.scalar(select(Customer).where(Customer.code == "C-MET01"))
+    crs.correct_invoice(db, _user(db, "cfa.raipur"), inv, invoice_no=inv.invoice_no, customer_id=other.id,
+                        invoice_date=None, reason="Wrong customer typed")
+    db.commit()
+    db.expire_all()
+    inv = db.get(Invoice, inv.id)
+    assert inv.location.code == "RPR" and inv.exception_code is None and inv.status != "EXCEPTION"

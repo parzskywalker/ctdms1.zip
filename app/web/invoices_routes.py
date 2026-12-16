@@ -129,7 +129,10 @@ def correct(invoice_id: int, request: Request, invoice_no: str = Form(""), custo
     changed = crs.correct_invoice(db, user, inv, invoice_no=invoice_no, customer_id=safe_int(customer_id) or None,
                                   invoice_date=d, reason=reason)
     db.commit()
-    flash(request, "Invoice corrected (" + ", ".join(c.replace("_", " ") for c in changed) + "). Audited.", "success")
+    note = (f" Area is now {inv.location.name}." if "location" in changed else "") + (
+        " The freight already on the gatepass is not re-priced." if "location" in changed and inv.dispatch_slip_id else "")
+    flash(request, "Invoice corrected (" + ", ".join(c.replace("_", " ") for c in changed) + ")." + note + " Audited.",
+          "success")
     return redirect(f"/invoices/{inv.id}?corrected=1")
 
 

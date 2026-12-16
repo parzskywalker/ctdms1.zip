@@ -12,8 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Customer, DispatchAllocation, DispatchCase, DispatchException, DispatchSlip, DispatchSlipLine, GaragePawati,
-    GaragePawatiLine, Invoice, InvoiceStatus, PawatiStatus, Transporter, User, utcnow,
+    Customer, DispatchAllocation, DispatchCase, DispatchException, DispatchSlip, DispatchSlipLine, ExceptionCode,
+    GaragePawati, GaragePawatiLine, Invoice, InvoiceStatus, PawatiStatus, Transporter, User, utcnow,
 )
 from app.services import audit
 from app.services import customer_area_service as cas
@@ -231,7 +231,11 @@ def correct_invoice(db: Session, user: User, inv: Invoice, *, invoice_no: str, c
     if cust.id != old_cust_id:
         inv.customer_id = cust.id
         inv.customer_location_id = None
-        if area is not None and area.location is not None:
+        if area is not None and inv.status in InvoiceStatus.PRE_SLIP:
+            if inv.exception_code in (ExceptionCode.AREA_AMBIGUOUS, ExceptionCode.AREA_MISMATCH):
+                inv.exception_code = inv.exception_reason = None  # held for the old customer's area
+            cas.apply_to_invoice(inv, area, mismatch_holds=False)  # several places, no default: waits for a choice
+        elif area is not None and area.location is not None:
             inv.location_id = area.location.id
             inv.customer_location_id = area.delivery.id if area.delivery else None
     db.flush()
